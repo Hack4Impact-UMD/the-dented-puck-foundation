@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import AppButton from '@/components/team/AppButton';
 import { EventWithId } from '@/types';
 import { EventDateTime } from './EventDateTime';
@@ -12,21 +12,13 @@ type Props = {
   event: EventWithId;
   teamName: string;
   onAddToCalendar: () => void;
-  initialRsvp?: RsvpResponse | null; // the player's saved reply
-  onRsvpChange?: (value: RsvpResponse) => void; // saves the reply
-  rsvpSaveFailed?: boolean;
 };
 
 // The body of the Event Details screen; the route supplies the native header (back button + title).
 // JSX order is the designer's reading order.
-export function EventDetails({ event, teamName, onAddToCalendar, initialRsvp = null, onRsvpChange, rsvpSaveFailed }: Props) {
+export function EventDetails({ event, teamName, onAddToCalendar }: Props) {
   const [followed, setFollowed] = useState(false);
-  const [rsvp, setRsvp] = useState<RsvpResponse | null>(initialRsvp);
-
-  const changeRsvp = (value: RsvpResponse) => {
-    setRsvp(value);
-    onRsvpChange?.(value);
-  };
+  const [rsvp, setRsvp] = useState<RsvpResponse | null>(null);
 
   return (
     <ScrollView className="flex-1 bg-black">
@@ -45,12 +37,7 @@ export function EventDetails({ event, teamName, onAddToCalendar, initialRsvp = n
         </View>
 
         <View className="h-px bg-line" />
-        <RsvpSection value={rsvp} onChange={changeRsvp} />
-        {rsvpSaveFailed && (
-          <Text accessibilityRole="alert" className="font-sans text-base text-danger-dark">
-            {"Couldn't save your reply. Try again."}
-          </Text>
-        )}
+        <RsvpSection value={rsvp} onChange={setRsvp} />
         <View className="h-px bg-line" />
 
         <EventNote notes={event.notes} />
