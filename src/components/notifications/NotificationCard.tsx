@@ -1,76 +1,51 @@
-import { Pressable, Text, View, type ImageSourcePropType } from 'react-native';
-import {
-  skipFocusProps,
-  useScreenReaderProps,
-  withPressAnnouncement,
-  type ScreenReaderControlProps,
-} from '@/components/accessibility';
-import { Avatar } from '@/components/ui/Avatar';
+import { Pressable, Text, View } from 'react-native';
+import { getInitials } from '@/components/events/eventFormat';
+import { formatNotificationListDate } from '@/components/notifications/notificationFormat';
+import { EventNotification } from '@/services/notificationService';
 
-type Props = ScreenReaderControlProps & {
-  /** Sender name or notification title, for example "Coach Seonasa" or "Schedule change". */
-  title: string;
-  /** Short date, for example "10/28". */
-  date: string;
-  body: string;
-  /** Avatar: a photo, or initials from `avatarName` (a team name, for example). */
-  avatarSource?: ImageSourcePropType;
-  avatarName: string;
-  /** "Announcement sent to {audience}" line for coach announcements. */
-  audience?: string;
-  /** Yellow outline. */
-  unread?: boolean;
+type Props = {
+  notification: EventNotification;
   onPress: () => void;
 };
 
-/**
- * One notification in the list (Figma 6700 Unread, 6800 Read): avatar, title, date, optional
- * "Announcement sent to …" line and the message. One button; unread ones say so first.
- */
-export function NotificationCard({
-  title,
-  date,
-  body,
-  avatarSource,
-  avatarName,
-  audience,
-  unread = false,
-  onPress,
-  screenReaderLabel,
-  screenReaderHint,
-  screenReaderPressAnnouncement,
-  hideFromScreenReader,
-  screenReaderOrder,
-}: Props) {
-  const screenReaderProps = useScreenReaderProps({ hideFromScreenReader, screenReaderOrder });
-  const spoken = [unread ? 'Unread' : null, title, audience ? `Announcement sent to ${audience}` : null, body, date]
+export function NotificationCard({ notification, onPress }: Props) {
+  const dateLabel = formatNotificationListDate(notification.startTime);
+  const initials = notification.teamName ? getInitials(notification.teamName) : null;
+  const a11yLabel = [notification.title, notification.notes, dateLabel, notification.read ? 'Read' : 'Unread']
     .filter(Boolean)
-    .join(', ');
+    .join('. ');
 
   return (
     <Pressable
-      {...screenReaderProps}
-      {...skipFocusProps(hideFromScreenReader)}
-      onPress={withPressAnnouncement(onPress, screenReaderPressAnnouncement)}
+      onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={screenReaderLabel ?? spoken}
-      accessibilityHint={screenReaderHint}
-      className={`flex-row items-center gap-[15px] rounded bg-surface-card p-2.5 active:opacity-80 ${unread ? 'border-2 border-brand' : 'border-2 border-transparent'}`}
+      accessibilityLabel={a11yLabel}
+      accessibilityHint="Opens the event details"
+      className={`rounded-xl bg-surface-alt-dark p-4 active:opacity-80 ${
+        notification.read ? '' : 'border border-brand'
+      }`}
     >
-      <Avatar name={avatarName} source={avatarSource} size={60} ring={Boolean(avatarSource)} />
-      <View className="flex-1 gap-1">
-        <View>
-          <View className="flex-row items-center gap-2.5">
-            <Text className="flex-1 font-sans-bold text-h3 text-white">{title}</Text>
-            <Text className="font-sans text-[18px] text-ink-quiet">{date}</Text>
+      <View className="flex-row gap-3">
+        <View
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          className="h-12 w-12 items-center justify-center rounded-full bg-brand"
+        >
+          <Text className="font-sans-bold text-base text-on-brand">{initials ?? 'E'}</Text>
+        </View>
+        <View className="min-w-0 flex-1 gap-1">
+          <View className="flex-row items-start justify-between gap-2">
+            <Text className="shrink font-sans-bold text-lg text-white">{notification.title}</Text>
+            <Text className="font-sans text-sm text-ink-muted-dark">{dateLabel}</Text>
           </View>
-          {audience ? (
-            <Text className="font-sans text-[18px] text-white">
-              <Text className="font-sans-bold">Announcement</Text> sent to <Text className="font-sans-bold">{audience}</Text>
-            </Text>
+          {notification.teamName ? (
+            <Text className="font-sans text-base text-white">{notification.teamName}</Text>
+          ) : null}
+          {notification.notes ? (
+            <Text className="font-sans text-base text-white">{notification.notes}</Text>
           ) : null}
         </View>
-        <Text className="font-sans text-[18px] leading-[23px] text-white">{body}</Text>
       </View>
     </Pressable>
   );

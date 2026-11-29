@@ -45,6 +45,7 @@ module.exports = {
           card: '#2E2E2E', // date tile, RSVP options, coach note, Following button
           raised: '#1F1F1F', // team info card (Figma color/grey/12)
           well: '#262626', // verify-email address box (Figma color/grey/15)
+          navigation: '#1A1A1A',
         },
         ink: {
           DEFAULT: '#010101',

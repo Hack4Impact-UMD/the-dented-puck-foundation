@@ -1,4 +1,5 @@
-import { Image, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import ErrorIcon from "@/assets/icons/error.svg";
 import { useScreenReaderProps, type ScreenReaderStopProps } from "@/components/accessibility";
 
 interface AuthErrorBannerProps extends ScreenReaderStopProps {
@@ -20,10 +21,9 @@ export function AuthErrorBanner({ title, message, screenReaderLabel, hideFromScr
       className="gap-2.5 rounded border-2 border-danger-dark bg-surface-field p-4"
     >
       <View className="flex-row gap-2">
-        <Image
-          source={require("@/assets/icons/error.png")}
-          style={{ width: 22, height: 22, marginTop: 2 }}
-        />
+        <View aria-hidden className="mt-0.5">
+          <ErrorIcon width={22} height={22} />
+        </View>
         <Text className="flex-1 font-sans text-lg text-danger-dark">{title}</Text>
       </View>
       <Text className="font-sans text-lg text-white">{message}</Text>

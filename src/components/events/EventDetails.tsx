@@ -32,6 +32,9 @@ type Props = ScreenReaderProps & {
   teamName: string;
   onAddToCalendar: () => void;
   screenReaderParts?: EventDetailsScreenReaderParts;
+  initialRsvp?: RsvpResponse | null; // the player's saved reply
+  onRsvpChange?: (value: RsvpResponse) => void; // saves the reply
+  rsvpSaveFailed?: boolean;
 };
 
 // The body of the Event Details screen; the route supplies the native header (back button + title).
@@ -40,15 +43,23 @@ export function EventDetails({
   event,
   teamName,
   onAddToCalendar,
+  initialRsvp = null,
+  onRsvpChange,
+  rsvpSaveFailed,
   screenReaderParts: parts,
   hideFromScreenReader,
   screenReaderOrder,
 }: Props) {
   const [followed, setFollowed] = useState(false);
-  const [rsvp, setRsvp] = useState<RsvpResponse | null>(null);
+  const [rsvp, setRsvp] = useState<RsvpResponse | null>(initialRsvp);
   const screenReaderProps = useScreenReaderProps({ hideFromScreenReader, screenReaderOrder });
   // Passed down so the controls inside also leave the web Tab order when this is hidden.
   const hidden = hideFromScreenReader;
+
+  const changeRsvp = (value: RsvpResponse) => {
+    setRsvp(value);
+    onRsvpChange?.(value);
+  };
 
   return (
     <ScrollView {...screenReaderProps} className="flex-1 bg-black">
@@ -85,7 +96,12 @@ export function EventDetails({
         </View>
 
         <View className="h-px bg-line" />
-        <RsvpSection value={rsvp} onChange={setRsvp} screenReaderParts={parts?.rsvp} hideFromScreenReader={hidden} />
+        <RsvpSection value={rsvp} onChange={changeRsvp} screenReaderParts={parts?.rsvp} hideFromScreenReader={hidden} />
+        {rsvpSaveFailed && (
+          <Text accessibilityRole="alert" className="font-sans text-base text-danger-dark">
+            {"Couldn't save your reply. Try again."}
+          </Text>
+        )}
         <View className="h-px bg-line" />
 
         <EventNote notes={event.notes} screenReaderLabel={parts?.note?.label} hideFromScreenReader={hidden} />

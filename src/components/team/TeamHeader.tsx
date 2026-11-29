@@ -38,7 +38,7 @@ export default function TeamHeader({ onBack, onCreate, screenReaderParts, hideFr
     // Figma: Find a team (4200) has a 60px bar (find.tsx draws the rule below it); Team detail
     // (4300) has a bare 48px bar because the team card under it draws its own top border.
     <View {...screenReaderProps} className={`flex-row items-center w-full px-2 ${isFindTeam ? "min-h-[60px]" : "min-h-12"}`}>
-      <View className="w-[72px]">
+      <View className="min-w-[72px] shrink-0">
         <Pressable
           {...skipFocusProps(hideFromScreenReader)}
           onPress={withPressAnnouncement(onBack, back?.pressAnnouncement)}
@@ -52,7 +52,7 @@ export default function TeamHeader({ onBack, onCreate, screenReaderParts, hideFr
       </View>
 
       <View
-        className="flex-1 h-12 items-center justify-center"
+        className="flex-1 min-h-12 items-center justify-center"
         accessible={isFindTeam}
         accessibilityRole={isFindTeam ? "header" : undefined}
         accessibilityLabel={isFindTeam ? title?.label ?? "Find a team" : undefined}
@@ -60,14 +60,14 @@ export default function TeamHeader({ onBack, onCreate, screenReaderParts, hideFr
         {isFindTeam && (
           <Text
             accessible={false}
-            className="text-white font-sans-bold text-h3"
+            className="text-center text-white font-sans-bold text-h3"
           >
             Find a team
           </Text>
         )}
       </View>
 
-      <View className="w-[72px] items-end">
+      <View className="min-w-[72px] shrink-0 items-end">
         <AppButton
           title="Create"
           onPress={onCreate}

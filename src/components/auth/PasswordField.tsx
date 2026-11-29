@@ -35,12 +35,11 @@ export function PasswordField({ value, screenReaderParts, ...props }: PasswordFi
   const [visible, setVisible] = useState(false);
   const toggleText = visible ? screenReaderParts?.hideButton : screenReaderParts?.showButton;
 
-  // Toggle only appears once there is password typed in
-  const toggle = value ? (
+  const toggle = (
     <Pressable
       onPress={withPressAnnouncement(() => setVisible((v) => !v), toggleText?.pressAnnouncement)}
       accessibilityRole="button"
-      accessibilityLabel={toggleText?.label ?? (visible ? "Hide" : "Show")}
+      accessibilityLabel={toggleText?.label ?? (visible ? "Hide password" : "Show password")}
       accessibilityHint={toggleText?.hint}
       className="min-h-12 justify-center px-3 active:opacity-70"
       {...skipFocusProps(props.hideFromScreenReader)}
@@ -49,7 +48,7 @@ export function PasswordField({ value, screenReaderParts, ...props }: PasswordFi
         {visible ? "Hide" : "Show"}
       </Text>
     </Pressable>
-  ) : null;
+  );
 
   return (
     <AuthTextField

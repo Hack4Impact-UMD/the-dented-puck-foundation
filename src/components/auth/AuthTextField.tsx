@@ -8,8 +8,10 @@ import {
   type ScreenReaderProps,
   type ScreenReaderStopText,
 } from "@/components/accessibility";
-import { PLACEHOLDER_COLOR } from "@/components/ui/tokens";
 import { AuthErrorMessage } from "./AuthErrorMessage";
+
+// placeholderTextColor can't take a Tailwind class
+const PLACEHOLDER_COLOR = "#FFFFFF";
 
 /** Spoken text for each stop in an `AuthTextField`. */
 export type AuthTextFieldScreenReaderParts = {
@@ -27,7 +29,7 @@ interface AuthTextFieldProps extends TextInputProps, ScreenReaderProps {
   helperText?: string;
   /**
    * @deprecated Use `screenReaderParts.field.hint`. Still works; `screenReaderParts` wins if both are set.
-   * Read after the error, if there is one.
+   * Not read when there is an error (the error is read instead).
    */
   hint?: string;
   // Rendered inside the input on the right, e.g. the Show/Hide password button
@@ -55,7 +57,10 @@ export function AuthTextField({
   const screenReaderProps = useScreenReaderProps({ hideFromScreenReader, screenReaderOrder });
   // `accessory` and `children` can hold controls (Show/Hide, "Log in instead").
   const subtreeFocusProps = useSkipSubtreeFocusProps(hideFromScreenReader);
-  const spokenHint = [error, screenReaderParts?.field?.hint ?? hint].filter(Boolean).join(" ") || undefined;
+  const spokenHint =
+    (error
+      ? [`Error: ${error}`, screenReaderParts?.field?.hint].filter(Boolean).join(" ")
+      : screenReaderParts?.field?.hint ?? hint) || undefined;
 
   return (
     <View {...screenReaderProps} {...subtreeFocusProps} className="gap-2">
@@ -83,7 +88,9 @@ export function AuthTextField({
           readOnly={readOnly}
         />
         {accessory ? (
-          <View className="absolute bottom-0 right-1 top-0 justify-center">{accessory}</View>
+          <View className="absolute bottom-0 right-1 top-0 justify-center">
+            {accessory}
+          </View>
         ) : null}
       </View>
 

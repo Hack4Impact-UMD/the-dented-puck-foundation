@@ -1,5 +1,5 @@
 import { Pressable, Text, View } from 'react-native';
-import CheckIcon from '@/assets/icons/check.svg';
+import CheckIcon from '@/assets/icons/check-white.svg';
 import CheckCircleFilledIcon from '@/assets/icons/check-circle-filled.svg';
 import ScheduleIcon from '@/assets/icons/schedule.svg';
 import {

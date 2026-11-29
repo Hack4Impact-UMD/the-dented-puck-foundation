@@ -3,7 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import ChevronForwardIcon from "@/assets/icons/chevron-forward.svg";
 import { TeamWithId } from "@/types";
 import TeamIcon from "@/components/team/TeamIcon";
-import { regions } from "@/services/teamService";
+import { getRegion } from "@/services/teamService";
 import {
   skipFocusProps,
   useScreenReaderProps,
@@ -29,7 +29,12 @@ export default function TeamListRow({
   hideFromScreenReader,
   screenReaderOrder,
 }: TeamListRowProps) {
-  const region = regions[Number(team.region) - 1];
+  const region = getRegion(team.region);
+  const locationText = region
+    ? `${region.city}, ${region.state ? region.state : region.country}`
+    : typeof team.region === "string" && team.region
+      ? team.region
+      : "Location unavailable";
   const screenReaderProps = useScreenReaderProps({ hideFromScreenReader, screenReaderOrder });
   const openTeam = () =>
     router.push({
@@ -45,7 +50,7 @@ export default function TeamListRow({
       accessible={true}
       accessibilityLabel={
         screenReaderLabel ??
-        `${team.name}, ${region.city}, ` + (region.state ?? region.country) + `, ${distanceMiles} miles away`
+        `${team.name}, ${locationText}, ${distanceMiles} miles away`
       }
       accessibilityHint={screenReaderHint}
       onPress={withPressAnnouncement(onPress ?? openTeam, screenReaderPressAnnouncement)}
@@ -57,7 +62,7 @@ export default function TeamListRow({
           {team.name}
         </Text>
         <Text className="font-sans text-caption text-ink-subtle">
-          {region.city}, {region.state ? region.state : region.country}
+          {locationText}
         </Text>
       </View>
       <Text className="font-sans-bold text-lg text-white">

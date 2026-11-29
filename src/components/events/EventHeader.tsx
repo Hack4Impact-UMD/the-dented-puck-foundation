@@ -24,8 +24,8 @@ export type EventHeaderScreenReaderParts = {
 type Props = ScreenReaderProps & {
   title: string;
   teamName: string;
-  followed: boolean;
-  onToggleFollow: () => void;
+  followed?: boolean;
+  onToggleFollow?: () => void; // the coach view (6450) has no Follow button
   // Set when the viewer already belongs to the team; shows a status label instead of Follow.
   membership?: 'requested' | 'joined' | 'coach';
   screenReaderParts?: EventHeaderScreenReaderParts;
@@ -35,7 +35,7 @@ type Props = ScreenReaderProps & {
 export function EventHeader({
   title,
   teamName,
-  followed,
+  followed = false,
   onToggleFollow,
   membership,
   screenReaderParts,
@@ -73,15 +73,17 @@ export function EventHeader({
           {teamName}
         </Text>
 
-        <TeamRelationship
-          state={membership ?? (followed ? 'following' : 'not-following')}
-          teamName={teamName}
-          onToggleFollow={onToggleFollow}
-          screenReaderLabel={follow?.label}
-          screenReaderHint={follow?.hint}
-          screenReaderPressAnnouncement={follow?.pressAnnouncement}
-          hideFromScreenReader={hideFromScreenReader}
-        />
+        {(membership || onToggleFollow) && (
+          <TeamRelationship
+            state={membership ?? (followed ? 'following' : 'not-following')}
+            teamName={teamName}
+            onToggleFollow={onToggleFollow}
+            screenReaderLabel={follow?.label}
+            screenReaderHint={follow?.hint}
+            screenReaderPressAnnouncement={follow?.pressAnnouncement}
+            hideFromScreenReader={hideFromScreenReader}
+          />
+        )}
       </View>
     </View>
   );

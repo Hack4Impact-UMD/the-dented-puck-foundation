@@ -81,9 +81,9 @@ import { MessageBubble } from '@/components/chat/MessageBubble';
 import { TeamSwitcherMenu } from '@/components/chat/TeamSwitcherMenu';
 import { EventCard } from '@/components/events/EventCard';
 import { RsvpReplies } from '@/components/events/RsvpReplies';
-import { HomeHeader } from '@/components/home/HomeHeader';
+import { HomeHeaderBar } from '@/components/home/HomeHeaderBar';
 import { AnnouncementHeader } from '@/components/notifications/AnnouncementHeader';
-import { NotificationCard } from '@/components/notifications/NotificationCard';
+import { NotificationListCard } from '@/components/notifications/NotificationListCard';
 import { TeamCard } from '@/components/team/TeamCard';
 import CloseIcon from '@/assets/icons/close.svg';
 import type { TeamWithId } from '@/types';
@@ -91,9 +91,10 @@ import type { TeamWithId } from '@/types';
 jest.mock('@react-native-vector-icons/ionicons', () => ({ Ionicons: () => null }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 jest.mock('expo-router', () => ({ usePathname: () => '/tabs/teams/find', router: { push: jest.fn() } }));
-jest.mock('@/services/teamService', () => ({
-  regions: [{ regionId: 1, city: 'Washington', state: 'DC', country: 'United States of America', lat: 0, lon: 0 }],
-}));
+jest.mock('@/services/teamService', () => {
+  const regions = [{ regionId: 1, city: 'Washington', state: 'DC', country: 'United States of America', lat: 0, lon: 0 }];
+  return { regions, getRegion: (value: unknown) => regions.find((r) => r.regionId === Number(value)) };
+});
 
 const noop = () => {};
 const TEAM: TeamWithId = {
@@ -203,8 +204,8 @@ const cases: Case[] = [
       {...p}
     />
   )),
-  controlCase('NotificationCard', (p) => (
-    <NotificationCard title="Schedule change" date="10/28" body="Practice moved to 11/1." avatarName="Baltimore Blades" unread onPress={noop} {...p} />
+  controlCase('NotificationListCard', (p) => (
+    <NotificationListCard title="Schedule change" date="10/28" body="Practice moved to 11/1." avatarName="Baltimore Blades" unread onPress={noop} {...p} />
   )),
   controlCase('ChannelCard', (p) => <ChannelCard name="Admins" time="9:41 PM" lastSender="Coach Sam" lastMessage="Lineup posted" unread={2} onPress={noop} {...p} />),
   controlCase('ConversationRow', (p) => <ConversationRow name="Jordan P." time="9:41 PM" lastMessage="Who is bringing pucks?" unread={2} onPress={noop} {...p} />),
@@ -230,7 +231,7 @@ const cases: Case[] = [
         />
       ),
       labels: ['field label', 'error label', 'helper label'],
-      hints: ['Bad email. field hint'],
+      hints: ['Error: Bad email. field hint'],
     },
   },
   {
@@ -253,7 +254,7 @@ const cases: Case[] = [
         />
       ),
       labels: ['password label', 'password error label', 'password helper label', 'show label'],
-      hints: ['Too short. password hint', 'show hint'],
+      hints: ['Error: Too short. password hint', 'show hint'],
       presses: [
         { label: 'show label', announcement: 'Password shown' },
         { label: 'hide label', announcement: 'Password hidden' },
@@ -701,11 +702,11 @@ const cases: Case[] = [
     },
   },
   {
-    name: 'HomeHeader',
-    render: (p) => <HomeHeader onNotificationsPress={noop} hasUnread {...p} />,
+    name: 'HomeHeaderBar',
+    render: (p) => <HomeHeaderBar onNotificationsPress={noop} hasUnread {...p} />,
     custom: {
       element: (
-        <HomeHeader
+        <HomeHeaderBar
           onNotificationsPress={noop}
           screenReaderParts={{ logo: { label: 'logo label' }, notifications: { label: 'bell label', hint: 'bell hint', pressAnnouncement: 'Opened notifications' } }}
         />
