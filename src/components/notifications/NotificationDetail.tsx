@@ -33,7 +33,7 @@ export function NotificationDetail({ event, teamName }: Props) {
           event={event}
           teamName={teamName || 'Team'}
           onPress={() =>
-            router.push({ pathname: '/event/[eventId]', params: { eventId: event.id } })
+            router.push({ pathname: '/tabs/home/event/[eventId]', params: { eventId: event.id } })
           }
         />
 

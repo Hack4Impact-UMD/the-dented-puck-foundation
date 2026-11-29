@@ -1,5 +1,5 @@
-import { addDoc, getDoc, getDocs } from 'firebase/firestore';
-import { createEvent, getEvent, getTeamByTeamId } from './eventService';
+import { addDoc, getDoc, getDocs, updateDoc } from 'firebase/firestore';
+import { createEvent, getEvent, getTeamByTeamId, getUpcomingEvents, updateEventNote } from './eventService';
 
 jest.mock('@/firebase', () => ({ db: {} }));
 jest.mock('firebase/firestore', () => ({
@@ -12,6 +12,7 @@ jest.mock('firebase/firestore', () => ({
   query: jest.fn(),
   where: jest.fn(),
   limit: jest.fn(),
+  updateDoc: jest.fn(),
 }));
 
 describe('getEvent', () => {
@@ -62,6 +63,48 @@ describe('getTeamByTeamId', () => {
   it('returns null when no team has that teamId', async () => {
     (getDocs as jest.Mock).mockResolvedValue({ docs: [] });
     await expect(getTeamByTeamId(999)).resolves.toBeNull();
+  });
+});
+
+describe('getUpcomingEvents', () => {
+  const ts = (date: Date) => ({ toDate: () => date });
+  const now = new Date(2026, 10, 15, 12);
+
+  it('returns events from every region, soonest first, with their teams', async () => {
+    (getDocs as jest.Mock)
+      // Events where('endTime', '>=', now)
+      .mockResolvedValueOnce({
+        docs: [
+          { id: 'event_302', data: () => ({ title: 'Later', teamIds: [202], regionId: 2, location: 'Rink, City, MD',
+            startTime: ts(new Date(2026, 11, 5, 10)), endTime: ts(new Date(2026, 11, 5, 12)) }) },
+          { id: 'event_301', data: () => ({ title: 'Sooner', teamIds: [201, 202], reigonId: 1, location: 'Rink, City, MD',
+            startTime: ts(new Date(2026, 10, 20, 10)), endTime: ts(new Date(2026, 10, 20, 12)) }) },
+          { id: 'event_bad', data: () => ({ title: 'No times' }) },
+        ],
+      })
+      // Teams where('teamId', 'in', ...)
+      .mockResolvedValueOnce({
+        docs: [
+          { id: 'team_201', data: () => ({ teamId: 201, name: 'Harbor Hawks' }) },
+          { id: 'team_202', data: () => ({ teamId: 202, name: 'Chesapeake Comets', acronym: 'CHC' }) },
+        ],
+      });
+
+    const events = await getUpcomingEvents(now);
+
+    expect(events.map((e) => [e.id, e.regionId, e.isTeamSpecific])).toEqual([['event_301', 1, false], ['event_302', 2, false]]);
+    // Teams only carry an acronym when the team document has one; otherwise EventCard builds it.
+    expect(events[0].teams).toEqual([
+      { id: 'team_201', name: 'Harbor Hawks' },
+      { id: 'team_202', name: 'Chesapeake Comets', acronym: 'CHC' },
+    ]);
+  });
+});
+
+describe('updateEventNote', () => {
+  it('saves the note and marks when it changed', async () => {
+    await updateEventNote('event_301', 'Bring both jerseys.');
+    expect(updateDoc).toHaveBeenCalledWith('event-document', { notes: 'Bring both jerseys.', noteUpdatedAt: 'server-time' });
   });
 });
 

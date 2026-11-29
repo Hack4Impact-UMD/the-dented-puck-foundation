@@ -65,7 +65,7 @@ export default function NewEventScreen() {
     // Go to Home first so Back from the event page lands on Home, not this form
     onSuccess: (eventId) => {
       router.dismissTo("/tabs/home");
-      router.push({ pathname: "/event/[eventId]", params: { eventId } });
+      router.push({ pathname: "/tabs/home/event/[eventId]", params: { eventId } });
     },
     onError: (err) => {
       console.error("Failed to create event", teamId, err);
