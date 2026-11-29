@@ -10,8 +10,17 @@ import {
 } from "firebase/firestore";
 import Fuse from "fuse.js";
 import { auth, db } from "@/firebase";
-import { Region, Status, Team, TeamWithId, UserToTeam, UserToTeamWithId } from "@/types";
-
+import type { TeamOption } from "@/components/chats/TeamDropdown";
+import {
+  Region,
+  Role,
+  ShortUserInfo,
+  Status,
+  Team,
+  TeamWithId,
+  UserToTeam,
+  UserToTeamWithId,
+} from "@/types";
 
 import { getDistance } from "geolib";
 
@@ -122,7 +131,6 @@ export function locationRegionDistance(
   );
 }
 
-
 export type SearchOrigin =
   | { type: "coordinates"; latitude: number; longitude: number }
   | { type: "region"; regionId: number };
@@ -186,7 +194,7 @@ function currentUserId() {
   return auth.currentUser.uid;
 }
 
-// A query rather than a get by ID: the rules let players read their own memberships,
+// A query rather than a get by ID: the rules let players read their own teamMemberships,
 // and a get on a doc that doesn't exist yet is denied instead of returning nothing.
 export async function getJoinRequest(
   teamId: string,
@@ -204,7 +212,7 @@ export async function getJoinRequest(
 }
 
 // A join request is a UserToTeam doc left "inactive" until the coach approves it.
-// The doc ID is `${userId}_${teamId}` because that is how the rules look up memberships.
+// The doc ID is `${userId}_${teamId}` because that is how the rules look up teamMemberships.
 export async function requestToJoinTeam(
   teamId: string,
 ): Promise<UserToTeamWithId> {
@@ -334,6 +342,8 @@ export function searchTeams(
   return fuse.search(query).map((result) => result.item);
 }
 
+// Sort a parameter teams list by proximity to a searchOrigin
+// (coordinates or region)
 export function sortTeamsByProximity(
   teamList: TeamWithId[],
   origin: SearchOrigin,
@@ -351,4 +361,180 @@ export function sortTeamsByProximity(
           : regionRegionDistance(team.region, origin.regionId),
     }))
     .sort((team1, team2) => team1.distanceMiles - team2.distanceMiles);
+}
+
+// Fetch a specific user's name and role
+// (using username for now until name is added into schema)
+export async function getShortUserInfo(userId: string): Promise<ShortUserInfo> {
+  const snapshot = await getDoc(doc(db, "Users", `user_${userId}`));
+  if (!snapshot.exists()) {
+    throw new Error("User document doesn't exist.");
+  }
+  return {
+    username: snapshot.data().username,
+    role: snapshot.data().role as Role,
+    userId: snapshot.data().userId.toString(),
+  };
+}
+
+// Returns a boolean of whether a user belongs to a specific team or not
+export async function isUserInTeam(
+  userId: string,
+  teamId: string,
+): Promise<boolean> {
+  const snapshot = await getDocs(
+    query(
+      collection(db, "UserToTeam"),
+      where("userId", "==", userId),
+      where("teamId", "==", teamId),
+      where("status", "==", "active"),
+      limit(1),
+    ),
+  );
+  return !snapshot.empty;
+}
+
+// creates a Fuse to search a ShortUserInfo list
+// searches by name of user
+export function createShortUserInfoSearch(userList: ShortUserInfo[]) {
+  return new Fuse<ShortUserInfo>(userList, {
+    keys: ["username"],
+    threshold: 0.3,
+    ignoreLocation: true,
+  });
+}
+
+// search a parameter list of ShortUserInfo using a parameter Fuse
+export function searchShortUserInfoList(
+  fuse: Fuse<ShortUserInfo>,
+  query: string,
+): ShortUserInfo[] {
+  return fuse.search(query).map((result) => result.item);
+}
+
+// Fetch the id's of the active teams that a user belongs to.
+export async function getUsersTeams(userId: number): Promise<number[]> {
+  const snapshot = await getDocs(
+    query(
+      collection(db, "UserToTeam"),
+      where("userId", "==", userId),
+      where("status", "==", "active"),
+    ),
+  );
+  return snapshot.docs.map(
+    (teamMembership) => teamMembership.data().teamId as number,
+  );
+}
+
+// Fetch the id's of the active members of a specific team
+export async function getTeamsUserIds(teamId: string): Promise<string[]> {
+  const snapshot = await getDocs(
+    query(
+      collection(db, "UserToTeam"),
+      where("teamId", "==", teamId),
+      where("status", "==", "active"),
+    ),
+  );
+  return snapshot.docs.map(
+    (teamMembership) => teamMembership.data().userId.toString(),
+  );
+}
+
+// Fetch and sort teams into options for the chat team dropdown.
+// Temporarily randomize unread count until we implement it for conversations
+export async function fetchTeamOptions(
+  teamIds: string[],
+  role: Role,
+): Promise<TeamOption[]> {
+  const options = await Promise.all(
+    teamIds.map(async (teamId) => {
+      const [team, userIds] = await Promise.all([
+        fetchTeam(teamId),
+        getTeamsUserIds(teamId),
+      ]);
+
+      return {
+        teamId: team.id,
+        name: team.name,
+        role,
+        memberCount: userIds.length,
+        unread: Math.floor(Math.random() * 3),
+      };
+    }),
+  );
+
+  return options
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((option, index) => ({ ...option, id: String(index + 1) }));
+}
+
+// Fetch a team object based on its team ID
+export async function fetchTeam(teamId: string): Promise<TeamWithId> {
+  const snapshot = await getDoc(doc(db, "Teams", `team_${teamId}`));
+  if (!snapshot.exists()) {
+    throw new Error(`Team document team_${teamId} doesn't exist.`);
+  }
+
+  const data = snapshot.data();
+  return {
+    id: data.teamId.toString(),
+    region: data.reigonId.toString(),
+    name: data.name,
+    supervisorId: data.supervisor.userId.toString(),
+    status: data.status,
+    wins: data.wins,
+    losses: data.loses,
+  };
+}
+
+// Helper function that inputs a user or user role directly
+// and outputs a boolean representing if the user is a staff user
+export function isUserStaff(user: ShortUserInfo | Role): boolean {
+  let userId;
+  if (typeof user === "string") {
+    userId = user;
+  } else {
+    userId = user.role;
+  }
+  return !(userId === "player" || userId === "contact");
+}
+
+export type RegionTeam = Pick<
+  TeamWithId,
+  "id" | "name" | "wins" | "losses" | "ageRange"
+> & {
+  regionId: number;
+};
+
+// get active teams in one region, best record first (most wins, then fewest losses).
+// Every team in a region is the same distance away (teams only store a region), so
+// "closest first" can't separate them yet; record is the tiebreak until teams have coordinates.
+export async function getTeamsInRegion(regionId: number): Promise<RegionTeam[]> {
+  // The region field is spelled both ways in the data.
+  const snapshots = await Promise.all(
+    ["regionId", "reigonId"].map((field) =>
+      getDocs(query(collection(db, "Teams"), where(field, "==", regionId))),
+    ),
+  );
+
+  const teams = new Map<string, RegionTeam>();
+  for (const snapshot of snapshots) {
+    for (const teamDoc of snapshot.docs) {
+      const data = teamDoc.data();
+      // Skip inactive teams and records without a name (the card shows the name and its initials).
+      if (data.status !== "active" || typeof data.name !== "string" || !data.name.trim()) continue;
+      teams.set(teamDoc.id, {
+        id: teamDoc.id,
+        name: data.name.trim(),
+        ageRange: typeof data.ageRange === "string" && data.ageRange.trim() ? data.ageRange.trim() : undefined,
+        regionId,
+        wins: data.wins ?? 0,
+        losses: data.losses ?? data.loses ?? 0,
+      });
+    }
+  }
+
+  return [...teams.values()].sort(
+    (a, b) => b.wins - a.wins || a.losses - b.losses || a.name.localeCompare(b.name),
+  );
 }
