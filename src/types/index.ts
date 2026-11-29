@@ -2,13 +2,25 @@ export type Role = "global-admin" | "super-admin" | "team-staff" | "player" | "c
 export type Status = "inactive" | "active" | "suspended" | "pending";
 export type ConversationType = "group" | "dm";
 export type MessageType = "text";
+export type UserChannels = {
+  adminChannel: ConversationWithId | null;
+  teamChannel: ConversationWithId | null;
+};
+export type Channel = {
+  id: string;
+  name: string;
+  lastSender: string;
+  lastMessage: string;
+  updatedAt: number;
+  unread: number;
+};
 
 
 
 
 export interface User {
   role: Role;
-  username: string;
+  name: string;
   region: string;
   age: number;
   email: string;
@@ -18,6 +30,12 @@ export interface User {
   allowLocation: boolean;
   linkedPlayerId?: string; //for contacts
 }
+
+export type ShortUserInfo = {
+  userId: string;
+  username: string;
+  role: Role;
+};
 
 export interface Team {
   region: string;
