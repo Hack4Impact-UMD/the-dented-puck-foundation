@@ -13,6 +13,8 @@ export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     AtkinsonHyperlegible_400Regular,
     AtkinsonHyperlegible_700Bold,
+    AtkinsonHyperlegibleRegular: AtkinsonHyperlegible_400Regular,
+    AtkinsonHyperlegibleBold: AtkinsonHyperlegible_700Bold,
   });
 
   // Fall back to the system font if loading fails
