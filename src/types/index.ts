@@ -1,6 +1,7 @@
 export type Role = "global-admin" | "super-admin" | "team-staff" | "player" | "contact";
 export type Status = "inactive" | "active" | "suspended" | "pending";
 export type ConversationType = "group" | "dm";
+export type MessageType = "text";
 export type UserChannels = {
   adminChannel: ConversationWithId | null;
   teamChannel: ConversationWithId | null;
@@ -38,11 +39,14 @@ export type ShortUserInfo = {
 
 export interface Team {
   region: string;
+  regionId?: number;
+  reigonId?: number;
   name: string;
   supervisorId: string;
   status: Status;
   wins: number;
   losses: number;
+  ageRange?: string;
 }
 
 export interface UserToTeam {
@@ -72,13 +76,18 @@ export interface Conversation {
   teamId?: string;
   type: ConversationType;
   participantIds: string[];
+  lastMessage?: { id: string; text: string; senderId: string; timeSent: Date; deletedAt?: Date };
 }
 
 export interface Message {
+  conversationId: string;
+  type: MessageType;
   text: string;
   senderId: string;
   recipientId?: string;
   timeSent: Date;
+  editedAt?: Date;
+  deletedAt?: Date; 
 }
 
 export interface Region {

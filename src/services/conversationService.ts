@@ -257,6 +257,8 @@ async function fetchLatestConversationMessage(
   const data = latestMessage.data();
   return {
     id: latestMessage.id,
+    conversationId,
+    type: data.type ?? "text",
     senderId: data.senderId.toString(),
     text: data.text,
     timeSent: data.timeSent.toDate(),

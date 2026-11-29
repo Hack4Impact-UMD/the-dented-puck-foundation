@@ -170,7 +170,7 @@ export default function NewMessageScreen() {
   > | null>(null);
 
   const isCurrentUserStaff = profile
-    ? isUserStaff(profile.role as string)
+    ? isUserStaff(profile.role)
     : false;
 
   useEffect(() => {

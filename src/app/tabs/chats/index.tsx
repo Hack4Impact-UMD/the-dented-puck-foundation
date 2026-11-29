@@ -405,7 +405,10 @@ export default function ChatsScreen() {
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {
-                  router.push("/chat/new_message");
+                  router.push({
+                    pathname: "/tabs/chats/new-message",
+                    params: { teamId: team?.teamId ?? "" },
+                  });
                 }}
                 className="min-h-[52px] flex-row items-center justify-center gap-2 rounded-lg bg-brand active:opacity-80"
               >
