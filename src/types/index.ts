@@ -33,7 +33,7 @@ export interface User {
 
 export type ShortUserInfo = {
   userId: string;
-  username: string;
+  name: string;
   role: Role;
 };
 

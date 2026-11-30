@@ -382,7 +382,7 @@ export async function getShortUserInfo(userId: string): Promise<ShortUserInfo> {
   const lastName =
     typeof data.lastName === "string" ? data.lastName.trim() : "";
   return {
-    username: [firstName, lastName].filter(Boolean).join(" "),
+    name: [firstName, lastName].filter(Boolean).join(" "),
     role: data.role as Role,
     userId: snapshot.id,
   };
@@ -410,7 +410,7 @@ export async function isUserInTeam(
 // searches by name of user
 export function createShortUserInfoSearch(userList: ShortUserInfo[]) {
   return new Fuse<ShortUserInfo>(userList, {
-    keys: ["username"],
+    keys: ["name"],
     threshold: 0.3,
     ignoreLocation: true,
   });

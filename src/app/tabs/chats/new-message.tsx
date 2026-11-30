@@ -50,11 +50,11 @@ function RecipientCard({
       }`}
     >
       <Text className="shrink font-sans text-[18px] leading-[26px] text-white">
-        {member.username} · {member.role}
+        {member.name} · {member.role}
       </Text>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Remove ${member.username}`}
+        accessibilityLabel={`Remove ${member.name}`}
         onPress={onRemove}
         className="h-10 w-10 items-center justify-center"
       >
@@ -78,7 +78,7 @@ function MemberRow({
     <Pressable
       accessibilityRole="checkbox"
       accessibilityState={{ checked: selected }}
-      accessibilityLabel={`${member.username}, ${member.role}`}
+      accessibilityLabel={`${member.name}, ${member.role}`}
       onPress={onToggle}
       className="min-h-16 flex-row items-center gap-3.5 border-b border-[#2B2B2B] py-2"
     >
@@ -89,13 +89,13 @@ function MemberRow({
         }`}
       >
         <Text className="font-sans-bold text-[18px] leading-[26px] text-on-brand">
-          {initials(member.username)}
+          {initials(member.name)}
         </Text>
       </View>
 
       <View className="min-w-0 flex-1">
         <Text className="font-sans-bold text-[18px] leading-[26px] text-white">
-          {member.username}
+          {member.name}
         </Text>
         <Text className="font-sans text-[18px] leading-[26px] text-ink-muted-dark">
           {member.role}
@@ -230,7 +230,7 @@ export default function NewMessageScreen() {
       );
       const sortedShortUserInfoList = shortUserInfoList.sort(
         (shortUserInfo1: ShortUserInfo, shortUserInfo2: ShortUserInfo) =>
-          shortUserInfo1.username.localeCompare(shortUserInfo2.username),
+          shortUserInfo1.name.localeCompare(shortUserInfo2.name),
       );
       return sortedShortUserInfoList;
     },

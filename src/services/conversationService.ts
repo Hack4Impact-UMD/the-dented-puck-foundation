@@ -99,23 +99,23 @@ export async function convertConvListToMessageRowConvList(
         .filter((participant) => participant.latestMessage)
         .sort((a, b) => b.updatedAt - a.updatedAt)[0];
 
-      // Active participants sort by latest message; inactive ones sort by username.
+      // Active participants sort by latest message; inactive ones sort by name.
       const orderedParticipants = [...participants].sort((a, b) => {
         if (a.latestMessage && b.latestMessage) {
           return (
             b.updatedAt - a.updatedAt ||
-            a.userInfo.username.localeCompare(b.userInfo.username)
+            a.userInfo.name.localeCompare(b.userInfo.name)
           );
         }
         if (a.latestMessage) return -1;
         if (b.latestMessage) return 1;
-        return a.userInfo.username.localeCompare(b.userInfo.username);
+        return a.userInfo.name.localeCompare(b.userInfo.name);
       });
 
       return {
         id: conversation.id,
         participants: orderedParticipants.map(
-          (participant) => participant.userInfo.username,
+          (participant) => participant.userInfo.name,
         ),
         isStaff: mostRecentMessage
           ? isUserStaff(mostRecentMessage.userInfo)
@@ -294,7 +294,7 @@ export async function convertUserChannelsToChannels(
       return {
         id,
         name,
-        lastSender: lastSender?.username ?? "",
+        lastSender: lastSender?.name ?? "",
         lastMessage: latestMessage?.text ?? "",
         updatedAt: latestMessage?.timeSent.getTime() ?? 0,
         unread: Math.floor(Math.random() * 3),
