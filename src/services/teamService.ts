@@ -199,16 +199,23 @@ function currentUserId() {
 export async function getJoinRequest(
   teamId: string,
 ): Promise<UserToTeamWithId | null> {
+  const firestoreTeamId = Number(teamId);
   const snap = await getDocs(
     query(
       collection(db, "UserToTeam"),
       where("userId", "==", currentUserId()),
-      where("teamId", "==", teamId),
+      where("teamId", "==", firestoreTeamId),
       limit(1),
     ),
   );
   const found = snap.docs[0];
-  return found ? { id: found.id, ...(found.data() as UserToTeam) } : null;
+  if (!found) return null;
+  const data = found.data();
+  return {
+    id: found.id,
+    ...(data as UserToTeam),
+    teamId: String(data.teamId),
+  };
 }
 
 // A join request is a UserToTeam doc left "inactive" until the coach approves it.
@@ -363,17 +370,21 @@ export function sortTeamsByProximity(
     .sort((team1, team2) => team1.distanceMiles - team2.distanceMiles);
 }
 
-// Fetch a specific user's name and role
-// (using username for now until name is added into schema)
+// Fetch a specific user's name and role.
 export async function getShortUserInfo(userId: string): Promise<ShortUserInfo> {
-  const snapshot = await getDoc(doc(db, "Users", `user_${userId}`));
+  const snapshot = await getDoc(doc(db, "Users", userId));
   if (!snapshot.exists()) {
     throw new Error("User document doesn't exist.");
   }
+  const data = snapshot.data();
+  const firstName =
+    typeof data.firstName === "string" ? data.firstName.trim() : "";
+  const lastName =
+    typeof data.lastName === "string" ? data.lastName.trim() : "";
   return {
-    username: snapshot.data().username,
-    role: snapshot.data().role as Role,
-    userId: snapshot.data().userId.toString(),
+    username: [firstName, lastName].filter(Boolean).join(" "),
+    role: data.role as Role,
+    userId: snapshot.id,
   };
 }
 
@@ -382,11 +393,12 @@ export async function isUserInTeam(
   userId: string,
   teamId: string,
 ): Promise<boolean> {
+  const firestoreTeamId = Number(teamId);
   const snapshot = await getDocs(
     query(
       collection(db, "UserToTeam"),
       where("userId", "==", userId),
-      where("teamId", "==", teamId),
+      where("teamId", "==", firestoreTeamId),
       where("status", "==", "active"),
       limit(1),
     ),
@@ -413,7 +425,7 @@ export function searchShortUserInfoList(
 }
 
 // Fetch the id's of the active teams that a user belongs to.
-export async function getUsersTeams(userId: number): Promise<number[]> {
+export async function getUsersTeams(userId: string): Promise<string[]> {
   const snapshot = await getDocs(
     query(
       collection(db, "UserToTeam"),
@@ -421,17 +433,18 @@ export async function getUsersTeams(userId: number): Promise<number[]> {
       where("status", "==", "active"),
     ),
   );
-  return snapshot.docs.map(
-    (teamMembership) => teamMembership.data().teamId as number,
+  return snapshot.docs.map((teamMembership) =>
+    teamMembership.data().teamId.toString(),
   );
 }
 
 // Fetch the id's of the active members of a specific team
 export async function getTeamsUserIds(teamId: string): Promise<string[]> {
+  const firestoreTeamId = Number(teamId);
   const snapshot = await getDocs(
     query(
       collection(db, "UserToTeam"),
-      where("teamId", "==", teamId),
+      where("teamId", "==", firestoreTeamId),
       where("status", "==", "active"),
     ),
   );

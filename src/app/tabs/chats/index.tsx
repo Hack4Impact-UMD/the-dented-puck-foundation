@@ -201,9 +201,13 @@ export default function ChatsScreen() {
         throw new Error("User profile is not available.");
       }
 
-      const teamIds = await getUsersTeams(profile.userId);
+      const userId = auth.currentUser?.uid;
+      if (!userId) {
+        throw new Error("The signed-in user is not available.");
+      }
+      const teamIds = await getUsersTeams(userId);
       return fetchTeamOptions(
-        teamIds.map((id) => id.toString()),
+        teamIds,
         profile.role,
       );
     },

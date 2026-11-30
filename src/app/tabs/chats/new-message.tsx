@@ -190,7 +190,7 @@ export default function NewMessageScreen() {
       try {
         const userProfile = await getUserProfile(uid);
         const isCurrentUserInTeam = await isUserInTeam(
-          userProfile.userId.toString(),
+          uid,
           teamId,
         );
 
