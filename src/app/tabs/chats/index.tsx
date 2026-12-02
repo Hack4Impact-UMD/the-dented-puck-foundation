@@ -174,6 +174,28 @@ function NoTeamState() {
   );
 }
 
+function FetchErrorState({
+  title,
+  error,
+}: {
+  title: string;
+  error: unknown;
+}) {
+  return (
+    <View
+      accessibilityRole="alert"
+      className="flex-1 items-center justify-center gap-2 px-5"
+    >
+      <Text className="text-center font-sans-bold text-[20px] text-white">
+        {title}
+      </Text>
+      <Text className="text-center font-sans text-[18px] text-ink-muted-dark">
+        {error instanceof Error ? error.message : "An unexpected error occurred."}
+      </Text>
+    </View>
+  );
+}
+
 // chat screen
 export default function ChatsScreen() {
   const [section, setSection] = useState<Section>("channels");
@@ -192,6 +214,7 @@ export default function ChatsScreen() {
     data: teams = [],
     isLoading: isTeamsLoading,
     isError: isTeamsError,
+    error: teamsError,
   } = useQuery<TeamOption[]>({
     queryKey: ["chatTeams", profile?.userId],
     enabled: profile !== null,
@@ -210,7 +233,8 @@ export default function ChatsScreen() {
 
   const { data: conversations = [],
     isLoading: isConvLoading,
-    isError: isConvError, } = useQuery<MessageRowConversation[]>({
+    isError: isConvError,
+    error: conversationsError, } = useQuery<MessageRowConversation[]>({
     queryKey: ["chatConversations", profile?.userId, team?.teamId],
     enabled: profile !== null && team !== undefined,
     queryFn: async () => {
@@ -229,7 +253,8 @@ export default function ChatsScreen() {
 
   const { data: channels = [],
     isLoading: isChannelsLoading,
-    isError: isChannelsError, } = useQuery<Channel[]>({
+    isError: isChannelsError,
+    error: channelsError, } = useQuery<Channel[]>({
     queryKey: ["chatChannels", profile?.userId, team?.teamId],
     enabled: profile !== null && team !== undefined,
     queryFn: async () => {
@@ -261,6 +286,7 @@ export default function ChatsScreen() {
         setIsProfileLoading(false);
         return;
       }
+      console.log("Chats current user UID:", uid);
       try {
         const userProfile = await getProfile(uid);
         if (!userProfile.role) {
@@ -382,6 +408,15 @@ export default function ChatsScreen() {
             Loading...
           </Text>
         </View>
+      ) : isTeamsError ? (
+        <FetchErrorState title="Unable to load teams" error={teamsError} />
+      ) : section === "channels" && isChannelsError ? (
+        <FetchErrorState title="Unable to load channels" error={channelsError} />
+      ) : section === "messages" && isConvError ? (
+        <FetchErrorState
+          title="Unable to load conversations"
+          error={conversationsError}
+        />
       ) : section === "channels" && !team ? (
         <NoTeamState />
       ) : section === "channels" ? (
