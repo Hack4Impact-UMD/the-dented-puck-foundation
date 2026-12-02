@@ -21,8 +21,8 @@ import MessageRow, {
   type MessageRowConversation,
 } from "@/components/chats/MessageRow";
 import { formatChatTime } from "@/utils/formatChatTime";
-import type { Channel } from "@/types";
-import { getUserProfile, UserProfile } from "@/services/authService";
+import type { Channel, Role } from "@/types";
+import { getProfile } from "@/services/profileService";
 import { auth } from "@/firebase";
 import {
   fetchTeamOptions,
@@ -183,10 +183,9 @@ export default function ChatsScreen() {
   const headerRef = useRef<ComponentRef<typeof View>>(null);
   const [headerBottom, setHeaderBottom] = useState(0);
 
-  const [profile, setProfile] = useState<Pick<
-    UserProfile,
-    "userId" | "role"
-  > | null>(null);
+  const [profile, setProfile] = useState<{ userId: string; role: Role } | null>(
+    null,
+  );
   const [isProfileLoading, setIsProfileLoading] = useState(true);
 
   const {
@@ -201,15 +200,8 @@ export default function ChatsScreen() {
         throw new Error("User profile is not available.");
       }
 
-      const userId = auth.currentUser?.uid;
-      if (!userId) {
-        throw new Error("The signed-in user is not available.");
-      }
-      const teamIds = await getUsersTeams(userId);
-      return fetchTeamOptions(
-        teamIds,
-        profile.role,
-      );
+      const teamIds = await getUsersTeams(profile.userId);
+      return fetchTeamOptions(teamIds, profile.role);
     },
   });
 
@@ -227,7 +219,7 @@ export default function ChatsScreen() {
       }
 
       const conversationList = await fetchConversationsForUserAndTeam(
-        profile.userId.toString(),
+        profile.userId,
         team.teamId,
         "dm",
       );
@@ -246,13 +238,13 @@ export default function ChatsScreen() {
       }
 
       const conversationList = await fetchConversationsForUserAndTeam(
-        profile.userId.toString(),
+        profile.userId,
         team.teamId,
         "group",
       );
       const userChannels = await categorizeChannels(
         conversationList,
-        profile.userId.toString(),
+        profile.userId,
       );
       return (await convertUserChannelsToChannels(userChannels)).sort(
         byMostRecent,
@@ -270,8 +262,11 @@ export default function ChatsScreen() {
         return;
       }
       try {
-        const userProfile = await getUserProfile(uid);
-        setProfile(userProfile);
+        const userProfile = await getProfile(uid);
+        if (!userProfile.role) {
+          throw new Error("Your Firestore profile is missing a role.");
+        }
+        setProfile({ userId: uid, role: userProfile.role });
       } catch (error) {
         console.error("Failed to load user profile:", error);
         Alert.alert(

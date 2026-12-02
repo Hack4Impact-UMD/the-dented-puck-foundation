@@ -1,5 +1,5 @@
 import { auth } from "@/firebase";
-import { getUserProfile, type UserProfile } from "@/services/authService";
+import { getProfile } from "@/services/profileService";
 import { createConversation } from "@/services/conversationService";
 import {
   createShortUserInfoSearch,
@@ -9,7 +9,7 @@ import {
   isUserStaff,
   searchShortUserInfoList,
 } from "@/services/teamService";
-import { ShortUserInfo } from "@/types";
+import type { Role, ShortUserInfo } from "@/types";
 import Ionicons from "@react-native-vector-icons/ionicons";
 import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
@@ -164,10 +164,9 @@ export default function NewMessageScreen() {
   const params = useLocalSearchParams();
   const teamId: string = typeof params.teamId === "string" ? params.teamId : "";
 
-  const [profile, setProfile] = useState<Pick<
-    UserProfile,
-    "userId" | "role"
-  > | null>(null);
+  const [profile, setProfile] = useState<{ userId: string; role: Role } | null>(
+    null,
+  );
 
   const isCurrentUserStaff = profile
     ? isUserStaff(profile.role)
@@ -188,7 +187,10 @@ export default function NewMessageScreen() {
       }
       // validate that currently logged in user is part of the current team
       try {
-        const userProfile = await getUserProfile(uid);
+        const userProfile = await getProfile(uid);
+        if (!userProfile.role) {
+          throw new Error("Your Firestore profile is missing a role.");
+        }
         const isCurrentUserInTeam = await isUserInTeam(
           uid,
           teamId,
@@ -199,7 +201,7 @@ export default function NewMessageScreen() {
           return;
         }
         // set the state var for currently logged in user
-        setProfile(userProfile);
+        setProfile({ userId: uid, role: userProfile.role });
       } catch (error) {
         console.error("Failed to validate team membership:", error);
         Alert.alert(
@@ -280,7 +282,7 @@ export default function NewMessageScreen() {
 
     const participantIds = Array.from(
       new Set([
-        profile.userId.toString(),
+        profile.userId,
         ...selectedIds,
       ]),
     );
