@@ -11,6 +11,7 @@ import {
 import { db } from "@/firebase";
 import type { MessageRowConversation } from "@/components/chats/MessageRow";
 import {
+  firestoreIdVariants,
   getShortUserInfo,
   getTeamsUserIds,
   isUserStaff,
@@ -29,31 +30,38 @@ export async function fetchConversationsForUserAndTeam(
   teamId: string,
   type: ConversationType,
 ): Promise<ConversationWithId[]> {
-  const snapshot = await getDocs(collection(db, "Conversation"));
+  const snapshots = await Promise.all(
+    firestoreIdVariants(teamId).map((firestoreTeamId) =>
+      getDocs(
+        query(
+          collection(db, "Conversations"),
+          where("teamId", "==", firestoreTeamId),
+          where("type", "==", type),
+          where("participantIds", "array-contains", userId),
+        ),
+      ),
+    ),
+  );
+  const documentsById = new Map(
+    snapshots.flatMap((snapshot) =>
+      snapshot.docs.map((conversationSnapshot) => [
+        conversationSnapshot.id,
+        conversationSnapshot,
+      ]),
+    ),
+  );
 
-  return snapshot.docs.flatMap((conversationSnapshot) => {
+  return [...documentsById.values()].map((conversationSnapshot) => {
     const conversation = conversationSnapshot.data();
-    // The app stores participant IDs as strings, but Firestore stores them as numbers.
-    const participantIds = conversation.participantIds.map((id: number) =>
-      id.toString(),
-    );
-
-    if (
-      conversation.teamId.toString() !== teamId ||
-      conversation.type !== type ||
-      !participantIds.includes(userId)
-    ) {
-      return [];
-    }
-
-    return [
-      {
-        id: conversation.conversationId.toString(),
-        teamId: conversation.teamId.toString(),
-        type: conversation.type,
-        participantIds,
-      },
-    ];
+    return {
+      id: String(
+        conversation.conversationId ??
+          conversationSnapshot.id.replace(/^conversation_/, ""),
+      ),
+      teamId: String(conversation.teamId),
+      type: conversation.type,
+      participantIds: conversation.participantIds.map(String),
+    };
   });
 }
 
@@ -66,7 +74,7 @@ export async function convertConvListToMessageRowConvList(
       // Messages are nested under the Firestore document, whose ID has a prefix.
       const messagesRef = collection(
         db,
-        "Conversation",
+        "Conversations",
         `conversation_${conversation.id}`,
         "messages",
       );
@@ -78,7 +86,7 @@ export async function convertConvListToMessageRowConvList(
             getDocs(
               query(
                 messagesRef,
-                where("senderId", "==", Number(participantId)),
+                where("senderId", "in", firestoreIdVariants(participantId)),
                 orderBy("timeSent", "desc"),
                 limit(1),
               ),
@@ -165,26 +173,19 @@ export async function createConversation(
     );
   }
 
-  const snapshot = await getDocs(collection(db, "Conversation"));
-  // Get the most recent message
-  const largestConversationId = snapshot.docs.reduce((largest, document) => {
-    const conversationId = Number(document.data().conversationId);
-    return Number.isFinite(conversationId)
-      ? Math.max(largest, conversationId)
-      : largest;
-  }, 0);
-  const conversationId = (largestConversationId - 1).toString();
+  const generatedId = doc(collection(db, "Conversations")).id;
+  const conversationId = generatedId;
 
   const conversation: ConversationWithId = {
     id: conversationId,
-    teamId,
+    teamId: String(teamId),
     type,
-    participantIds,
+    participantIds: participantIds.map(String),
   };
-  await setDoc(doc(db, "Conversation", `conversation_${conversationId}`), {
+  await setDoc(doc(db, "Conversations", `conversation_${conversationId}`), {
     conversationId,
-    teamId,
-    participantIds,
+    teamId: String(teamId),
+    participantIds: participantIds.map(String),
     type,
   });
 
@@ -241,7 +242,7 @@ async function fetchLatestConversationMessage(
     query(
       collection(
         db,
-        "Conversation",
+        "Conversations",
         `conversation_${conversationId}`,
         "messages",
       ),

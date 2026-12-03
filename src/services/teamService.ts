@@ -194,28 +194,31 @@ function currentUserId() {
   return auth.currentUser.uid;
 }
 
+// Query both string and numeric forms for IDs stored with mixed Firestore types.
+// -- Since sometimes IDs can be stored as ints in 
+// firestore but are worked wit locally as strings.
+export function firestoreIdVariants(id: string): (string | number)[] {
+  const numericId = Number(id);
+  return id.trim() !== "" && Number.isSafeInteger(numericId)
+    ? [id, numericId]
+    : [id];
+}
+
 // A query rather than a get by ID: the rules let players read their own teamMemberships,
 // and a get on a doc that doesn't exist yet is denied instead of returning nothing.
 export async function getJoinRequest(
   teamId: string,
 ): Promise<UserToTeamWithId | null> {
-  const firestoreTeamId = Number(teamId);
   const snap = await getDocs(
     query(
       collection(db, "UserToTeam"),
       where("userId", "==", currentUserId()),
-      where("teamId", "==", firestoreTeamId),
+      where("teamId", "==", teamId),
       limit(1),
     ),
   );
   const found = snap.docs[0];
-  if (!found) return null;
-  const data = found.data();
-  return {
-    id: found.id,
-    ...(data as UserToTeam),
-    teamId: String(data.teamId),
-  };
+  return found ? { id: found.id, ...(found.data() as UserToTeam) } : null;
 }
 
 // A join request is a UserToTeam doc left "inactive" until the coach approves it.
@@ -393,17 +396,20 @@ export async function isUserInTeam(
   userId: string,
   teamId: string,
 ): Promise<boolean> {
-  const firestoreTeamId = Number(teamId);
-  const snapshot = await getDocs(
-    query(
-      collection(db, "UserToTeam"),
-      where("userId", "==", userId),
-      where("teamId", "==", firestoreTeamId),
-      where("status", "==", "active"),
-      limit(1),
+  const snapshots = await Promise.all(
+    firestoreIdVariants(teamId).map((firestoreTeamId) =>
+      getDocs(
+        query(
+          collection(db, "UserToTeam"),
+          where("userId", "==", userId),
+          where("teamId", "==", firestoreTeamId),
+          where("status", "==", "active"),
+          limit(1),
+        ),
+      ),
     ),
   );
-  return !snapshot.empty;
+  return snapshots.some((snapshot) => !snapshot.empty);
 }
 
 // creates a Fuse to search a ShortUserInfo list
@@ -434,23 +440,32 @@ export async function getUsersTeams(userId: string): Promise<string[]> {
     ),
   );
   return snapshot.docs.map((teamMembership) =>
-    teamMembership.data().teamId.toString(),
+    String(teamMembership.data().teamId),
   );
 }
 
 // Fetch the id's of the active members of a specific team
 export async function getTeamsUserIds(teamId: string): Promise<string[]> {
-  const firestoreTeamId = Number(teamId);
-  const snapshot = await getDocs(
-    query(
-      collection(db, "UserToTeam"),
-      where("teamId", "==", firestoreTeamId),
-      where("status", "==", "active"),
+  const snapshots = await Promise.all(
+    firestoreIdVariants(teamId).map((firestoreTeamId) =>
+      getDocs(
+        query(
+          collection(db, "UserToTeam"),
+          where("teamId", "==", firestoreTeamId),
+          where("status", "==", "active"),
+        ),
+      ),
     ),
   );
-  return snapshot.docs.map(
-    (teamMembership) => teamMembership.data().userId.toString(),
-  );
+  return [
+    ...new Set(
+      snapshots.flatMap((snapshot) =>
+        snapshot.docs.map((teamMembership) =>
+          String(teamMembership.data().userId),
+        ),
+      ),
+    ),
+  ];
 }
 
 // Fetch and sort teams into options for the chat team dropdown.
@@ -461,16 +476,19 @@ export async function fetchTeamOptions(
 ): Promise<TeamOption[]> {
   const options = await Promise.all(
     teamIds.map(async (teamId) => {
-      const [team, userIds] = await Promise.all([
-        fetchTeam(teamId),
+      const [team, memberIds] = await Promise.all([
+        getTeam(teamId),
         getTeamsUserIds(teamId),
       ]);
+      if (!team) {
+        throw new Error(`Team ${teamId} was not found.`);
+      }
 
       return {
-        teamId: team.id,
+        teamId: String(teamId),
         name: team.name,
         role,
-        memberCount: userIds.length,
+        memberCount: memberIds.length,
         unread: Math.floor(Math.random() * 3),
       };
     }),
