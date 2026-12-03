@@ -72,7 +72,7 @@ function ChannelCard({ channel }: { channel: Channel }) {
         (channel.unread > 0 ? `. ${channel.unread} unread` : "")
       }
       onPress={() => {
-        // TODO: navigate to the chosen channel
+        router.push(`/tabs/chats/${channel.conversationId}`);
       }}
       className="w-full flex-row items-start gap-3.5 rounded-lg bg-[#2E2E2E] p-4 active:opacity-80"
     >

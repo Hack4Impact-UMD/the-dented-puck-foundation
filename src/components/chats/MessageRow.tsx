@@ -1,4 +1,5 @@
 import { Pressable, Text, View } from 'react-native';
+import { router } from 'expo-router';
 
 import { formatChatTime } from '@/utils/formatChatTime';
 
@@ -42,7 +43,7 @@ export default function MessageRow({ conversation }: { conversation: MessageRowC
         (hasUnread ? `. ${unread} unread` : '')
       }
       onPress={() => {
-        // TODO: open the message conversation
+        router.push(`/tabs/chats/${conversation.id}`);
       }}
       className="flex-row items-center gap-3.5 border-b border-[#2B2B2B] py-3.5 active:opacity-80"
     >

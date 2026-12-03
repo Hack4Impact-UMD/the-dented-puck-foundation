@@ -509,6 +509,7 @@ export async function convertUserChannelsToChannels(
 
       return {
         id,
+        conversationId: conversation.id,
         name,
         hasMessage: latestMessage !== null,
         lastSender: lastSender?.name ?? "",

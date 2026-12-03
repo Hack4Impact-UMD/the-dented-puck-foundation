@@ -8,6 +8,7 @@ export type UserChannels = {
 };
 export type Channel = {
   id: string;
+  conversationId: string;
   name: string;
   hasMessage: boolean;
   lastSender: string;
