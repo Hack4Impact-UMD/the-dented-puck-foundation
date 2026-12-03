@@ -311,11 +311,11 @@ export default function NewMessageScreen() {
   const sections = (() => {
     return [
       {
-        title: "Coaches and staff",
+        title: "Coaches and Staff",
         data: filteredMembers.filter((m) => isUserStaff(m)),
       },
       {
-        title: "Players",
+        title: "Players and Contacts",
         data: filteredMembers.filter((m) => !isUserStaff(m)),
       },
     ].filter((s) => s.data.length > 0);
