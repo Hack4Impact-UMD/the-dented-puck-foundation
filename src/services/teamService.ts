@@ -142,7 +142,11 @@ export type TeamWithDistance = {
 
 // get one team by document ID or teamId field
 export async function getTeam(teamId: string): Promise<TeamWithId | null> {
-  if (!teamId) return null;
+  console.info("[teamService] Looking up team.", { teamId });
+  if (!teamId) {
+    console.info("[teamService] Team lookup skipped for an empty ID.");
+    return null;
+  }
 
   const mapTeamData = (id: string, data: Record<string, any>): TeamWithId => ({
     id,
@@ -157,15 +161,34 @@ export async function getTeam(teamId: string): Promise<TeamWithId | null> {
   // 1. Direct doc lookup by document ID
   const snapshot = await getDoc(doc(db, "Teams", teamId));
   if (snapshot.exists()) {
-    return mapTeamData(snapshot.id, snapshot.data());
+    const team = mapTeamData(snapshot.id, snapshot.data());
+    console.info("[teamService] Team found by document ID.", {
+      requestedTeamId: teamId,
+      teamId: team.id,
+      name: team.name,
+    });
+    return team;
   }
+  console.info("[teamService] Team document ID lookup missed.", {
+    teamId,
+  });
 
   // 2. Fallback: try prefix "team_" if not already present
   if (!teamId.startsWith("team_")) {
     const prefixedSnap = await getDoc(doc(db, "Teams", `team_${teamId}`));
     if (prefixedSnap.exists()) {
-      return mapTeamData(prefixedSnap.id, prefixedSnap.data());
+      const team = mapTeamData(prefixedSnap.id, prefixedSnap.data());
+      console.info("[teamService] Team found by prefixed document ID.", {
+        requestedTeamId: teamId,
+        teamId: team.id,
+        name: team.name,
+      });
+      return team;
     }
+    console.info("[teamService] Prefixed team lookup missed.", {
+      teamId,
+      prefixedTeamId: `team_${teamId}`,
+    });
   }
 
   // 3. Fallback: query by teamId field (as number or string)
@@ -177,9 +200,18 @@ export async function getTeam(teamId: string): Promise<TeamWithId | null> {
   const querySnap = await getDocs(q);
   if (!querySnap.empty) {
     const foundDoc = querySnap.docs[0];
-    return mapTeamData(foundDoc.id, foundDoc.data());
+    const team = mapTeamData(foundDoc.id, foundDoc.data());
+    console.info("[teamService] Team found by teamId field.", {
+      requestedTeamId: teamId,
+      teamId: team.id,
+      name: team.name,
+    });
+    return team;
   }
 
+  console.info("[teamService] Team lookup returned no result.", {
+    teamId,
+  });
   return null;
 }
 
@@ -375,6 +407,7 @@ export function sortTeamsByProximity(
 
 // Fetch a specific user's name and role.
 export async function getShortUserInfo(userId: string): Promise<ShortUserInfo> {
+  console.info("[teamService] Fetching user profile summary.", { userId });
   const snapshot = await getDoc(doc(db, "Users", userId));
   if (!snapshot.exists()) {
     throw new Error("User document doesn't exist.");
@@ -384,11 +417,17 @@ export async function getShortUserInfo(userId: string): Promise<ShortUserInfo> {
     typeof data.firstName === "string" ? data.firstName.trim() : "";
   const lastName =
     typeof data.lastName === "string" ? data.lastName.trim() : "";
-  return {
+  const userInfo = {
     name: [firstName, lastName].filter(Boolean).join(" "),
     role: data.role as Role,
     userId: snapshot.id,
   };
+  console.info("[teamService] User profile summary fetched.", {
+    userId: userInfo.userId,
+    role: userInfo.role,
+    hasName: Boolean(userInfo.name),
+  });
+  return userInfo;
 }
 
 // Returns a boolean of whether a user belongs to a specific team or not
@@ -432,6 +471,7 @@ export function searchShortUserInfoList(
 
 // Fetch the id's of the active teams that a user belongs to.
 export async function getUsersTeams(userId: string): Promise<string[]> {
+  console.info("[teamService] Fetching active team memberships.", { userId });
   const snapshot = await getDocs(
     query(
       collection(db, "UserToTeam"),
@@ -439,25 +479,42 @@ export async function getUsersTeams(userId: string): Promise<string[]> {
       where("status", "==", "active"),
     ),
   );
-  return snapshot.docs.map((teamMembership) =>
+  const teamIds = snapshot.docs.map((teamMembership) =>
     String(teamMembership.data().teamId),
   );
+  console.info("[teamService] Active team memberships fetched.", {
+    userId,
+    membershipCount: snapshot.size,
+    teamIds,
+  });
+  return teamIds;
 }
 
 // Fetch the id's of the active members of a specific team
 export async function getTeamsUserIds(teamId: string): Promise<string[]> {
+  const teamIdVariants = firestoreIdVariants(teamId);
+  console.info("[teamService] Fetching active team members.", {
+    teamId,
+    teamIdVariants,
+  });
   const snapshots = await Promise.all(
-    firestoreIdVariants(teamId).map((firestoreTeamId) =>
-      getDocs(
+    teamIdVariants.map(async (firestoreTeamId) => {
+      const snapshot = await getDocs(
         query(
           collection(db, "UserToTeam"),
           where("teamId", "==", firestoreTeamId),
           where("status", "==", "active"),
         ),
-      ),
-    ),
+      );
+      console.info("[teamService] Team membership query completed.", {
+        teamId,
+        firestoreTeamId,
+        membershipCount: snapshot.size,
+      });
+      return snapshot;
+    }),
   );
-  return [
+  const userIds = [
     ...new Set(
       snapshots.flatMap((snapshot) =>
         snapshot.docs.map((teamMembership) =>
@@ -466,6 +523,12 @@ export async function getTeamsUserIds(teamId: string): Promise<string[]> {
       ),
     ),
   ];
+  console.info("[teamService] Active team members fetched.", {
+    teamId,
+    memberCount: userIds.length,
+    userIds,
+  });
+  return userIds;
 }
 
 // Fetch and sort teams into options for the chat team dropdown.
@@ -474,6 +537,10 @@ export async function fetchTeamOptions(
   teamIds: string[],
   role: Role,
 ): Promise<TeamOption[]> {
+  console.info("[teamService] Building chat team options.", {
+    teamIds,
+    role,
+  });
   const options = await Promise.all(
     teamIds.map(async (teamId) => {
       const [team, memberIds] = await Promise.all([
@@ -494,9 +561,14 @@ export async function fetchTeamOptions(
     }),
   );
 
-  return options
+  const sortedOptions = options
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((option, index) => ({ ...option, id: String(index + 1) }));
+  console.info("[teamService] Chat team options built.", {
+    optionCount: sortedOptions.length,
+    options: sortedOptions,
+  });
+  return sortedOptions;
 }
 
 // Fetch a team object based on its team ID

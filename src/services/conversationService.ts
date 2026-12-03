@@ -30,17 +30,32 @@ export async function fetchConversationsForUserAndTeam(
   teamId: string,
   type: ConversationType,
 ): Promise<ConversationWithId[]> {
+  const teamIdVariants = firestoreIdVariants(teamId);
+  const startedAt = Date.now();
+  console.info("[conversationService] Fetching conversations.", {
+    userId,
+    teamId,
+    teamIdVariants,
+    type,
+  });
   const snapshots = await Promise.all(
-    firestoreIdVariants(teamId).map((firestoreTeamId) =>
-      getDocs(
+    teamIdVariants.map(async (firestoreTeamId) => {
+      const snapshot = await getDocs(
         query(
           collection(db, "Conversations"),
           where("teamId", "==", firestoreTeamId),
           where("type", "==", type),
           where("participantIds", "array-contains", userId),
         ),
-      ),
-    ),
+      );
+      console.info("[conversationService] Conversation query completed.", {
+        firestoreTeamId,
+        type,
+        documentCount: snapshot.size,
+        documentIds: snapshot.docs.map((document) => document.id),
+      });
+      return snapshot;
+    }),
   );
   const documentsById = new Map(
     snapshots.flatMap((snapshot) =>
@@ -51,24 +66,44 @@ export async function fetchConversationsForUserAndTeam(
     ),
   );
 
-  return [...documentsById.values()].map((conversationSnapshot) => {
-    const conversation = conversationSnapshot.data();
-    return {
-      id: String(
-        conversation.conversationId ??
-          conversationSnapshot.id.replace(/^conversation_/, ""),
-      ),
-      teamId: String(conversation.teamId),
-      type: conversation.type,
-      participantIds: conversation.participantIds.map(String),
-    };
+  const conversations = [...documentsById.values()].map(
+    (conversationSnapshot) => {
+      const conversation = conversationSnapshot.data();
+      return {
+        id: String(
+          conversation.conversationId ??
+            conversationSnapshot.id.replace(/^conversation_/, ""),
+        ),
+        teamId: String(conversation.teamId),
+        type: conversation.type,
+        participantIds: conversation.participantIds.map(String),
+      };
+    },
+  );
+  console.info("[conversationService] Conversations fetched and mapped.", {
+    userId,
+    teamId,
+    type,
+    queryDocumentCount: snapshots.reduce(
+      (count, snapshot) => count + snapshot.size,
+      0,
+    ),
+    uniqueConversationCount: conversations.length,
+    conversations,
+    durationMs: Date.now() - startedAt,
   });
+  return conversations;
 }
 
 // Build chat-list rows from conversations and their latest message activity.
 export async function convertConvListToMessageRowConvList(
   conversations: ConversationWithId[],
 ): Promise<MessageRowConversation[]> {
+  const startedAt = Date.now();
+  console.info("[conversationService] Building message rows.", {
+    conversationCount: conversations.length,
+    conversationIds: conversations.map((conversation) => conversation.id),
+  });
   const rows = await Promise.all(
     conversations.map(async (conversation) => {
       // Messages are nested under the Firestore document, whose ID has a prefix.
@@ -93,6 +128,16 @@ export async function convertConvListToMessageRowConvList(
             ),
           ]);
           const latestMessage = messagesSnapshot.docs[0]?.data();
+          console.info(
+            "[conversationService] Loaded conversation participant activity.",
+            {
+              conversationId: conversation.id,
+              participantId,
+              profileLoaded: true,
+              latestMessageFound: Boolean(latestMessage),
+              latestMessageTime: latestMessage?.timeSent.toMillis() ?? null,
+            },
+          );
 
           return {
             userInfo,
@@ -136,7 +181,20 @@ export async function convertConvListToMessageRowConvList(
   );
 
   // Show the most recently active conversations first.
-  return rows.sort((a, b) => b.updatedAt - a.updatedAt);
+  const sortedRows = rows.sort((a, b) => b.updatedAt - a.updatedAt);
+  console.info("[conversationService] Message rows built.", {
+    rowCount: sortedRows.length,
+    rows: sortedRows.map((row) => ({
+      id: row.id,
+      participantCount: row.participants.length,
+      isStaff: row.isStaff,
+      hasLastMessage: Boolean(row.lastMessage),
+      updatedAt: row.updatedAt,
+      unread: row.unread,
+    })),
+    durationMs: Date.now() - startedAt,
+  });
+  return sortedRows;
 }
 
 // Create a team conversation for the requested participant set.
@@ -197,6 +255,15 @@ export async function categorizeChannels(
   conversations: ConversationWithId[],
   userId: string,
 ): Promise<UserChannels> {
+  console.info("[conversationService] Categorizing user channels.", {
+    userId,
+    conversationCount: conversations.length,
+    conversations: conversations.map((conversation) => ({
+      id: conversation.id,
+      type: conversation.type,
+      participantCount: conversation.participantIds.length,
+    })),
+  });
   if (
     conversations.length > 2 ||
     conversations.some((conversation) => conversation.type !== "group")
@@ -218,6 +285,11 @@ export async function categorizeChannels(
         .filter((participantId) => participantId !== userId)
         .map((participantId) => getShortUserInfo(participantId)),
     );
+    console.info("[conversationService] Evaluated channel participants.", {
+      conversationId: conversation.id,
+      otherParticipantCount: participantProfiles.length,
+      staffParticipantCount: participantProfiles.filter(isUserStaff).length,
+    });
 
     if (participantProfiles.every((profile) => !isUserStaff(profile))) {
       adminChannel = conversation;
@@ -228,16 +300,26 @@ export async function categorizeChannels(
   const teamChannel =
     conversations.find((conversation) => conversation !== adminChannel) ?? null;
 
-  return {
+  const userChannels = {
     adminChannel,
     teamChannel,
   };
+  console.info("[conversationService] Channels categorized.", {
+    adminChannelId: adminChannel?.id ?? null,
+    teamChannelId: teamChannel?.id ?? null,
+  });
+  return userChannels;
 }
 
 // Fetch the latest message and normalize Firestore's timestamp and sender ID.
 async function fetchLatestConversationMessage(
   conversationId: string,
 ): Promise<MessageWithId | null> {
+  console.info("[conversationService] Fetching latest channel message.", {
+    conversationId,
+    orderBy: "timeSent desc",
+    limit: 1,
+  });
   const messagesSnapshot = await getDocs(
     query(
       collection(
@@ -252,11 +334,14 @@ async function fetchLatestConversationMessage(
   );
   const latestMessage = messagesSnapshot.docs[0];
   if (!latestMessage) {
+    console.info("[conversationService] No channel messages found.", {
+      conversationId,
+    });
     return null;
   }
 
   const data = latestMessage.data();
-  return {
+  const message = {
     id: latestMessage.id,
     conversationId,
     type: data.type ?? "text",
@@ -264,6 +349,15 @@ async function fetchLatestConversationMessage(
     text: data.text,
     timeSent: data.timeSent.toDate(),
   };
+  console.info("[conversationService] Latest channel message fetched.", {
+    conversationId,
+    messageId: message.id,
+    type: message.type,
+    senderId: message.senderId,
+    timeSent: message.timeSent.toISOString(),
+    textLength: typeof message.text === "string" ? message.text.length : null,
+  });
+  return message;
 }
 
 // Convert the user's admin and team conversations into channel types
@@ -282,7 +376,16 @@ export async function convertUserChannelsToChannels(
     } => entry.conversation !== null,
   );
 
-  return Promise.all(
+  console.info(
+    "[conversationService] Converting user conversations to channels.",
+    {
+      channels: channelEntries.map(({ id, conversation }) => ({
+        id,
+        conversationId: conversation.id,
+      })),
+    },
+  );
+  const channels = await Promise.all(
     channelEntries.map(async ({ id, conversation }) => {
       const latestMessage = await fetchLatestConversationMessage(
         conversation.id,
@@ -302,4 +405,15 @@ export async function convertUserChannelsToChannels(
       };
     }),
   );
+  console.info("[conversationService] Channels converted.", {
+    channelCount: channels.length,
+    channels: channels.map((channel) => ({
+      id: channel.id,
+      hasLastSender: Boolean(channel.lastSender),
+      hasLastMessage: Boolean(channel.lastMessage),
+      updatedAt: channel.updatedAt,
+      unread: channel.unread,
+    })),
+  });
+  return channels;
 }
