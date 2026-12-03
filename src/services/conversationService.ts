@@ -177,6 +177,8 @@ export async function convertConvListToMessageRowConvList(
         isStaff: mostRecentMessage
           ? isUserStaff(mostRecentMessage.userInfo)
           : false,
+        hasMessage: mostRecentMessage !== undefined,
+        lastSender: mostRecentMessage?.userInfo.name ?? "",
         lastMessage: mostRecentMessage?.latestMessage.text ?? "",
         updatedAt: mostRecentMessage?.updatedAt ?? 0,
         unread: Math.floor(Math.random() * 3),
@@ -192,7 +194,7 @@ export async function convertConvListToMessageRowConvList(
       id: row.id,
       participantCount: row.participants.length,
       isStaff: row.isStaff,
-      hasLastMessage: Boolean(row.lastMessage),
+      hasMessage: row.hasMessage,
       updatedAt: row.updatedAt,
       unread: row.unread,
     })),
