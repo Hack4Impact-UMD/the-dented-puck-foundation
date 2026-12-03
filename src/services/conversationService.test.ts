@@ -36,7 +36,7 @@ type ConversationDocument = {
     teamId: string;
     type: "group";
     participantIds: string[];
-    channelKind?: "admin" | "team";
+    channelKind?: "admins" | "team";
   };
 };
 
@@ -51,7 +51,7 @@ let consoleInfo: jest.SpyInstance;
 function conversationDocument(
   id: string,
   participantIds: string[],
-  channelKind?: "admin" | "team",
+  channelKind?: "admins" | "team",
 ): ConversationDocument {
   return {
     id: `conversation_${id}`,
@@ -113,7 +113,7 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
 
     expect(setDoc).toHaveBeenCalledTimes(2);
     expect(conversationDocuments.map((document) => document.data().channelKind))
-      .toEqual(["team", "admin"]);
+      .toEqual(["team", "admins"]);
     expect(channels.teamChannel?.participantIds).toEqual(memberIds);
     expect(channels.adminChannel?.participantIds).toEqual([staffId]);
     expect(getDocs).toHaveBeenCalledTimes(2);
@@ -127,7 +127,7 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
     const channels = await fetchOrCreateTeamChannelsForUser(staffId, teamId);
 
     expect(setDoc).toHaveBeenCalledTimes(1);
-    expect(conversationDocuments[1].data().channelKind).toBe("admin");
+    expect(conversationDocuments[1].data().channelKind).toBe("admins");
     expect(channels.teamChannel?.id).toBe("existing-team");
     expect(channels.adminChannel?.participantIds).toEqual([staffId]);
   });
@@ -135,7 +135,7 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
   it("does not create channels that already exist", async () => {
     conversationDocuments = [
       conversationDocument("existing-team", memberIds, "team"),
-      conversationDocument("existing-admins", [staffId], "admin"),
+      conversationDocument("existing-admins", [staffId], "admins"),
     ];
 
     const channels = await fetchOrCreateTeamChannelsForUser(staffId, teamId);
@@ -154,7 +154,7 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
     const channels = await fetchOrCreateTeamChannelsForUser(playerId, teamId);
 
     expect(setDoc).toHaveBeenCalledTimes(1);
-    expect(conversationDocuments[1].data().channelKind).toBe("admin");
+    expect(conversationDocuments[1].data().channelKind).toBe("admins");
     expect(channels.teamChannel?.id).toBe("existing-team");
     expect(channels.adminChannel?.participantIds).toEqual([staffId, playerId]);
     expect(isUserStaff).toHaveBeenCalled();

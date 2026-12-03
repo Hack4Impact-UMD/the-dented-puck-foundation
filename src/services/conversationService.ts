@@ -77,7 +77,7 @@ export async function fetchConversationsForUserAndTeam(
         teamId: String(conversation.teamId),
         type: conversation.type,
         participantIds: conversation.participantIds.map(String),
-        ...(conversation.channelKind === "admin" ||
+        ...(conversation.channelKind === "admins" ||
         conversation.channelKind === "team"
           ? { channelKind: conversation.channelKind }
           : {}),
@@ -206,7 +206,7 @@ export async function createConversation(
   teamId: string,
   participantIds: string[],
   type: ConversationType,
-  channelKind?: "admin" | "team",
+  channelKind?: "admins" | "team",
 ): Promise<ConversationWithId> {
   console.info("[conversationService] Creating conversation.", {
     teamId,
@@ -318,12 +318,12 @@ export async function categorizeChannels(
       (conversation) => conversation.channelKind === "team",
     ) ??
     matchingTeamChannels.find(
-      (conversation) => conversation.channelKind !== "admin",
+      (conversation) => conversation.channelKind !== "admins",
     ) ??
     null;
   const adminChannel =
     matchingAdminChannels.find(
-      (conversation) => conversation.channelKind === "admin",
+      (conversation) => conversation.channelKind === "admins",
     ) ??
     matchingAdminChannels.find(
       (conversation) =>
@@ -398,7 +398,7 @@ export async function fetchOrCreateTeamChannelsForUser(
       participantCount: adminParticipantIds.length,
     });
     channelsToCreate.push(
-      createConversation(teamId, adminParticipantIds, "group", "admin"),
+      createConversation(teamId, adminParticipantIds, "group", "admins"),
     );
   }
 

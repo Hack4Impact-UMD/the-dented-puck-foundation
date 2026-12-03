@@ -77,7 +77,7 @@ export interface Conversation {
   teamId?: string;
   type: ConversationType;
   participantIds: string[];
-  channelKind?: "admin" | "team";
+  channelKind?: "admins" | "team";
   lastMessage?: { id: string; text: string; senderId: string; timeSent: Date; deletedAt?: Date };
 }
 
