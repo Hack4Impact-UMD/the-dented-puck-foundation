@@ -223,12 +223,18 @@ export default function NewMessageScreen() {
     isLoading: isTeamLoading,
     isError,
   } = useQuery<ShortUserInfo[]>({
-    queryKey: [`ShortUserInfo-team_${teamId}`],
-    enabled: teamId.trim() !== "",
+    queryKey: [`ShortUserInfo-team_${teamId}`, profile?.userId],
+    enabled: teamId.trim() !== "" && profile !== null,
     queryFn: async () => {
+      if (!profile) {
+        throw new Error("User profile is not available.");
+      }
+
       const teamUserIds = await getTeamsUserIds(teamId);
       const shortUserInfoList = await Promise.all(
-        teamUserIds.map((userId) => getShortUserInfo(userId)),
+        teamUserIds
+          .filter((userId) => userId !== profile.userId)
+          .map((userId) => getShortUserInfo(userId)),
       );
       const sortedShortUserInfoList = shortUserInfoList.sort(
         (shortUserInfo1: ShortUserInfo, shortUserInfo2: ShortUserInfo) =>
