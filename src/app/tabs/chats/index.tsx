@@ -278,6 +278,24 @@ export default function ChatsScreen() {
   });
 
   useEffect(() => {
+    if (isTeamsError && teamsError) {
+      console.error("Chat teams query failed:", teamsError);
+    }
+  }, [isTeamsError, teamsError]);
+
+  useEffect(() => {
+    if (isConvError && conversationsError) {
+      console.error("Chat conversations query failed:", conversationsError);
+    }
+  }, [isConvError, conversationsError]);
+
+  useEffect(() => {
+    if (isChannelsError && channelsError) {
+      console.error("Chat channels query failed:", channelsError);
+    }
+  }, [isChannelsError, channelsError]);
+
+  useEffect(() => {
     const loadUserProfile = async () => {
       // check if there is a user currently logged in
       const uid = auth.currentUser?.uid;
