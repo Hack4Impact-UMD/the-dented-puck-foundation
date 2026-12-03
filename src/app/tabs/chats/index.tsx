@@ -31,7 +31,7 @@ import {
 import {
   convertConvListToMessageRowConvList,
   convertUserChannelsToChannels,
-  categorizeChannels,
+  fetchOrCreateTeamChannelsForUser,
   fetchConversationsForUserAndTeam,
 } from "@/services/conversationService";
 
@@ -57,14 +57,18 @@ function UnreadMessagesIcon({ count }: { count: number }) {
 
 // channel card for "Admins" and "Team"
 function ChannelCard({ channel }: { channel: Channel }) {
-  const time = formatChatTime(channel.updatedAt);
+  const time = channel.hasMessage
+    ? formatChatTime(channel.updatedAt)
+    : null;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
         `${channel.name} channel. ` +
-        `Last message from ${channel.lastSender} at ${time}: ${channel.lastMessage}` +
+        (channel.hasMessage
+          ? `Last message from ${channel.lastSender} at ${time}: ${channel.lastMessage}`
+          : "") +
         (channel.unread > 0 ? `. ${channel.unread} unread` : "")
       }
       onPress={() => {
@@ -88,22 +92,30 @@ function ChannelCard({ channel }: { channel: Channel }) {
           >
             {channel.name}
           </Text>
-          <Text className="font-sans text-[18px] leading-[26px] text-ink-muted-dark">
-            {time}
-          </Text>
+          {time && (
+            <Text className="font-sans text-[18px] leading-[26px] text-ink-muted-dark">
+              {time}
+            </Text>
+          )}
         </View>
 
         {/* channel details */}
-        <View className="flex-row items-center gap-2 pt-0.5">
-          <Text
-            numberOfLines={2}
-            className="flex-1 font-sans text-[18px] leading-[26px] text-white"
-          >
-            <Text className="font-sans-bold">{channel.lastSender}:</Text>{" "}
-            {channel.lastMessage}
-          </Text>
-          {channel.unread > 0 && <UnreadMessagesIcon count={channel.unread} />}
-        </View>
+        {(channel.hasMessage || channel.unread > 0) && (
+          <View className="flex-row items-center gap-2 pt-0.5">
+            {channel.hasMessage && (
+              <Text
+                numberOfLines={2}
+                className="flex-1 font-sans text-[18px] leading-[26px] text-white"
+              >
+                <Text className="font-sans-bold">{channel.lastSender}:</Text>{" "}
+                {channel.lastMessage}
+              </Text>
+            )}
+            {channel.unread > 0 && (
+              <UnreadMessagesIcon count={channel.unread} />
+            )}
+          </View>
+        )}
       </View>
     </Pressable>
   );
@@ -253,6 +265,7 @@ export default function ChatsScreen() {
 
   const { data: channels = [],
     isLoading: isChannelsLoading,
+    isFetching: isChannelsFetching,
     isError: isChannelsError,
     error: channelsError, } = useQuery<Channel[]>({
     queryKey: ["chatChannels", profile?.userId, team?.teamId],
@@ -262,14 +275,9 @@ export default function ChatsScreen() {
         throw new Error("User profile and selected team are required.");
       }
 
-      const conversationList = await fetchConversationsForUserAndTeam(
+      const userChannels = await fetchOrCreateTeamChannelsForUser(
         profile.userId,
         team.teamId,
-        "group",
-      );
-      const userChannels = await categorizeChannels(
-        conversationList,
-        profile.userId,
       );
       return (await convertUserChannelsToChannels(userChannels)).sort(
         byMostRecent,
@@ -328,7 +336,9 @@ export default function ChatsScreen() {
   const isPageLoading =
     isProfileLoading ||
     isTeamsLoading ||
-    (isConvLoading || isChannelsLoading);
+    isConvLoading ||
+    isChannelsLoading ||
+    isChannelsFetching;
 
   const emptyState = (message: string) =>
     LOADING ? (

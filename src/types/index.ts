@@ -9,6 +9,7 @@ export type UserChannels = {
 export type Channel = {
   id: string;
   name: string;
+  hasMessage: boolean;
   lastSender: string;
   lastMessage: string;
   updatedAt: number;
@@ -76,6 +77,7 @@ export interface Conversation {
   teamId?: string;
   type: ConversationType;
   participantIds: string[];
+  channelKind?: "admin" | "team";
   lastMessage?: { id: string; text: string; senderId: string; timeSent: Date; deletedAt?: Date };
 }
 

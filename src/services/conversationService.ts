@@ -77,6 +77,10 @@ export async function fetchConversationsForUserAndTeam(
         teamId: String(conversation.teamId),
         type: conversation.type,
         participantIds: conversation.participantIds.map(String),
+        ...(conversation.channelKind === "admin" ||
+        conversation.channelKind === "team"
+          ? { channelKind: conversation.channelKind }
+          : {}),
       };
     },
   );
@@ -202,7 +206,15 @@ export async function createConversation(
   teamId: string,
   participantIds: string[],
   type: ConversationType,
+  channelKind?: "admin" | "team",
 ): Promise<ConversationWithId> {
+  console.info("[conversationService] Creating conversation.", {
+    teamId,
+    type,
+    channelKind: channelKind ?? null,
+    participantCount: participantIds.length,
+    participantIds,
+  });
   const teamMemberIds = await getTeamsUserIds(teamId);
   const teamMemberIdStrings = teamMemberIds.map((id) => id.toString());
   const invalidParticipant = (
@@ -239,66 +251,86 @@ export async function createConversation(
     teamId: String(teamId),
     type,
     participantIds: participantIds.map(String),
+    ...(channelKind ? { channelKind } : {}),
   };
   await setDoc(doc(db, "Conversations", `conversation_${conversationId}`), {
     conversationId,
     teamId: String(teamId),
     participantIds: participantIds.map(String),
     type,
+    ...(channelKind ? { channelKind } : {}),
   });
 
+  console.info("[conversationService] Conversation created.", {
+    conversationId,
+    teamId,
+    type,
+    channelKind: channelKind ?? null,
+    participantCount: conversation.participantIds.length,
+  });
   return conversation;
 }
 
-// Separate the user's admin and team group channels.
+function sameParticipantSet(
+  participantIds: string[],
+  expectedParticipantIds: string[],
+): boolean {
+  const participants = new Set(participantIds);
+  return (
+    participants.size === expectedParticipantIds.length &&
+    expectedParticipantIds.every((participantId) =>
+      participants.has(participantId),
+    )
+  );
+}
+
+// Separate team and staff channels by their intended membership.
 export async function categorizeChannels(
   conversations: ConversationWithId[],
   userId: string,
+  teamMemberIds: string[],
+  adminParticipantIds: string[],
 ): Promise<UserChannels> {
   console.info("[conversationService] Categorizing user channels.", {
     userId,
     conversationCount: conversations.length,
+    teamMemberIds,
+    adminParticipantIds,
     conversations: conversations.map((conversation) => ({
       id: conversation.id,
       type: conversation.type,
+      channelKind: conversation.channelKind ?? null,
       participantCount: conversation.participantIds.length,
     })),
   });
-  if (
-    conversations.length > 2 ||
-    conversations.some((conversation) => conversation.type !== "group")
-  ) {
-    throw new Error(
-      "Channels must contain no more than two group conversations.",
-    );
-  }
-
-  let adminChannel: ConversationWithId | null = null;
-
-  for (const conversation of conversations) {
-    if (!conversation.participantIds.includes(userId)) {
-      continue;
-    }
-
-    const participantProfiles = await Promise.all(
-      conversation.participantIds
-        .filter((participantId) => participantId !== userId)
-        .map((participantId) => getShortUserInfo(participantId)),
-    );
-    console.info("[conversationService] Evaluated channel participants.", {
-      conversationId: conversation.id,
-      otherParticipantCount: participantProfiles.length,
-      staffParticipantCount: participantProfiles.filter(isUserStaff).length,
-    });
-
-    if (participantProfiles.every((profile) => !isUserStaff(profile))) {
-      adminChannel = conversation;
-      break;
-    }
-  }
+  const groupConversations = conversations.filter(
+    (conversation) => conversation.type === "group",
+  );
+  const matchingTeamChannels = groupConversations.filter((conversation) =>
+    sameParticipantSet(conversation.participantIds, teamMemberIds),
+  );
+  const matchingAdminChannels = groupConversations.filter((conversation) =>
+    sameParticipantSet(conversation.participantIds, adminParticipantIds),
+  );
 
   const teamChannel =
-    conversations.find((conversation) => conversation !== adminChannel) ?? null;
+    matchingTeamChannels.find(
+      (conversation) => conversation.channelKind === "team",
+    ) ??
+    matchingTeamChannels.find(
+      (conversation) => conversation.channelKind !== "admin",
+    ) ??
+    null;
+  const adminChannel =
+    matchingAdminChannels.find(
+      (conversation) => conversation.channelKind === "admin",
+    ) ??
+    matchingAdminChannels.find(
+      (conversation) =>
+        conversation.channelKind !== "team" &&
+        conversation !== teamChannel,
+    ) ??
+    null;
 
   const userChannels = {
     adminChannel,
@@ -307,6 +339,84 @@ export async function categorizeChannels(
   console.info("[conversationService] Channels categorized.", {
     adminChannelId: adminChannel?.id ?? null,
     teamChannelId: teamChannel?.id ?? null,
+  });
+  return userChannels;
+}
+
+// Ensure missing channels exist before returning the user's channel list.
+export async function fetchOrCreateTeamChannelsForUser(
+  userId: string,
+  teamId: string,
+): Promise<UserChannels> {
+  console.info("[conversationService] Ensuring team channels.", {
+    userId,
+    teamId,
+  });
+  const teamMemberIds = await getTeamsUserIds(teamId);
+  if (!teamMemberIds.includes(userId)) {
+    throw new Error(`User ${userId} is not an active member of team ${teamId}.`);
+  }
+
+  const memberProfiles = await Promise.all(
+    teamMemberIds.map((participantId) => getShortUserInfo(participantId)),
+  );
+  const staffParticipantIds = memberProfiles
+    .filter(isUserStaff)
+    .map((profile) => profile.userId);
+  const adminParticipantIds = [...new Set([...staffParticipantIds, userId])];
+
+  const loadChannels = async () => {
+    const conversations = await fetchConversationsForUserAndTeam(
+      userId,
+      teamId,
+      "group",
+    );
+    return categorizeChannels(
+      conversations,
+      userId,
+      teamMemberIds,
+      adminParticipantIds,
+    );
+  };
+
+  let userChannels = await loadChannels();
+  const channelsToCreate: Promise<ConversationWithId>[] = [];
+  if (!userChannels.teamChannel) {
+    console.info("[conversationService] Team channel is missing.", {
+      userId,
+      teamId,
+      participantCount: teamMemberIds.length,
+    });
+    channelsToCreate.push(
+      createConversation(teamId, teamMemberIds, "group", "team"),
+    );
+  }
+  if (!userChannels.adminChannel) {
+    console.info("[conversationService] Admin channel is missing.", {
+      userId,
+      teamId,
+      participantCount: adminParticipantIds.length,
+    });
+    channelsToCreate.push(
+      createConversation(teamId, adminParticipantIds, "group", "admin"),
+    );
+  }
+
+  if (channelsToCreate.length > 0) {
+    await Promise.all(channelsToCreate);
+    console.info("[conversationService] Missing channels created; reloading.", {
+      userId,
+      teamId,
+      createdCount: channelsToCreate.length,
+    });
+    userChannels = await loadChannels();
+  }
+
+  console.info("[conversationService] Team channels ready.", {
+    userId,
+    teamId,
+    adminChannelId: userChannels.adminChannel?.id ?? null,
+    teamChannelId: userChannels.teamChannel?.id ?? null,
   });
   return userChannels;
 }
@@ -398,6 +508,7 @@ export async function convertUserChannelsToChannels(
       return {
         id,
         name,
+        hasMessage: latestMessage !== null,
         lastSender: lastSender?.name ?? "",
         lastMessage: latestMessage?.text ?? "",
         updatedAt: latestMessage?.timeSent.getTime() ?? 0,
@@ -409,8 +520,8 @@ export async function convertUserChannelsToChannels(
     channelCount: channels.length,
     channels: channels.map((channel) => ({
       id: channel.id,
+      hasMessage: channel.hasMessage,
       hasLastSender: Boolean(channel.lastSender),
-      hasLastMessage: Boolean(channel.lastMessage),
       updatedAt: channel.updatedAt,
       unread: channel.unread,
     })),
