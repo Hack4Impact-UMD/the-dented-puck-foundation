@@ -220,8 +220,8 @@ export default function NewMessageScreen() {
   // onto an object with the user's name, role, userId and selected status
   const {
     data: fullTeamShortUserList = [],
-    isLoading: isTeamLoading,
-    isError,
+    // isLoading: isTeamLoading,
+    // isError,
   } = useQuery<ShortUserInfo[]>({
     queryKey: [`ShortUserInfo-team_${teamId}`, profile?.userId],
     enabled: teamId.trim() !== "" && profile !== null,
