@@ -9,7 +9,7 @@ import {
 interface AuthButtonProps extends ScreenReaderControlProps {
   label: string;
   onPress?: () => void;
-  variant?: "primary" | "secondary";
+  variant?: "primary" | "secondary" | "tertiary";
   icon?: ImageSourcePropType;
   disabled?: boolean;
   loading?: boolean;
@@ -46,12 +46,14 @@ export function AuthButton({
       accessibilityLabel={screenReaderLabel ?? accessibilityLabel}
       accessibilityHint={screenReaderHint}
       accessibilityState={{ disabled: inactive, busy: loading }}
-      className={`min-h-14 flex-row items-center justify-center gap-3 rounded px-1.5 active:opacity-80 ${
-        variant === "primary" ? "bg-brand" : "bg-white"
+      className={`min-h-14 flex-row items-center justify-center gap-3 rounded px-1.5 active:opacity-80
+                ${variant === "tertiary" ? "border-2 border-brand" : ""}
+        ${
+        variant === "primary" ? "bg-brand" : variant === "secondary" ? "bg-white" : variant === "tertiary" ? "bg-transparent" : variant === "test" ? "bg-sky-400" : "bg-white"
       } ${inactive ? "opacity-60" : ""}`}
     >
       {icon ? <Image source={icon} style={{ width: 22, height: 22 }} /> : null}
-      <Text className="text-center font-sans-bold text-xl text-black">
+      <Text className={`text-center font-sans-bold text-xl ${variant === "tertiary" ? "text-brand" : " text-black"}`}>
         {loading && loadingLabel ? loadingLabel : label}
       </Text>
     </Pressable>
