@@ -1,6 +1,7 @@
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadString } from 'firebase/storage';
 import { auth, db, storage } from '@/firebase';
+import type { Role } from '@/types';
 
 // Field names match what signup writes to the Users collection.
 export type Profile = {
@@ -13,6 +14,7 @@ export type Profile = {
   allowLocation?: boolean;
   photoURL?: string;
   email?: string; // read from Firebase Auth
+  role?: Role;
 };
 
 export async function getProfile(uid: string): Promise<Profile> {

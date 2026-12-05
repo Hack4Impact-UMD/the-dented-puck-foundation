@@ -1,4 +1,5 @@
 import { Pressable, Text, View } from 'react-native';
+import { router } from 'expo-router';
 
 import { formatChatTime } from '@/utils/formatChatTime';
 
@@ -6,6 +7,8 @@ export type MessageRowConversation = {
   id: string;
   participants: string[];
   isStaff: boolean;
+  hasMessage: boolean;
+  lastSender: string;
   lastMessage: string;
   updatedAt: number;
   unread: number;
@@ -19,19 +22,28 @@ function initials(name: string) {
 
 // display the rows of messages under "Messages" section tab
 export default function MessageRow({ conversation }: { conversation: MessageRowConversation }) {
-  const { participants, isStaff, lastMessage, updatedAt, unread } = conversation;
+  const {
+    participants,
+    isStaff,
+    hasMessage,
+    lastSender,
+    lastMessage,
+    updatedAt,
+    unread,
+  } = conversation;
   const title = participants.join(', ');
-  const time = formatChatTime(updatedAt);
+  const time = hasMessage ? formatChatTime(updatedAt) : null;
   const hasUnread = unread > 0;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
-        `${title}, ${time}. ${lastMessage}` + (hasUnread ? `. ${unread} unread` : '')
+        `${title}${time ? `, ${time}. ${lastSender}: ${lastMessage}` : ''}` +
+        (hasUnread ? `. ${unread} unread` : '')
       }
       onPress={() => {
-        // TODO: open the message conversation
+        router.push(`/tabs/chats/${conversation.id}`);
       }}
       className="flex-row items-center gap-3.5 border-b border-[#2B2B2B] py-3.5 active:opacity-80"
     >
@@ -52,18 +64,27 @@ export default function MessageRow({ conversation }: { conversation: MessageRowC
           <Text numberOfLines={1} className="flex-1 font-sans-bold text-[18px] leading-[26px] text-white">
             {title}
           </Text>
-          <Text className="font-sans text-[18px] leading-[26px] text-ink-muted-dark">{time}</Text>
+          {time && (
+            <Text className="font-sans text-[18px] leading-[26px] text-ink-muted-dark">
+              {time}
+            </Text>
+          )}
         </View>
 
         {/* most recent message in the chat */}
         <View className="flex-row items-center justify-between gap-3">
           <Text
             numberOfLines={1}
-            className={`flex-1 text-[18px] leading-[26px] ${
-              hasUnread ? 'font-sans-bold text-white' : 'font-sans text-ink-muted-dark'
+            className={`flex-1 font-sans text-[18px] leading-[26px] ${
+              hasUnread ? 'text-white' : 'text-ink-muted-dark'
             }`}
           >
-            {lastMessage}
+            {hasMessage && (
+              <>
+                <Text className="font-sans-bold">{lastSender}:</Text>{" "}
+                {lastMessage}
+              </>
+            )}
           </Text>
           {hasUnread && (
             <View className="min-h-7 min-w-7 items-center justify-center rounded-full bg-brand px-2">

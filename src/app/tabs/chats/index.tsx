@@ -21,8 +21,8 @@ import MessageRow, {
   type MessageRowConversation,
 } from "@/components/chats/MessageRow";
 import { formatChatTime } from "@/utils/formatChatTime";
-import type { Channel } from "@/types";
-import { getUserProfile, UserProfile } from "@/services/authService";
+import type { Channel, Role } from "@/types";
+import { getProfile } from "@/services/profileService";
 import { auth } from "@/firebase";
 import {
   fetchTeamOptions,
@@ -31,7 +31,7 @@ import {
 import {
   convertConvListToMessageRowConvList,
   convertUserChannelsToChannels,
-  categorizeChannels,
+  fetchOrCreateTeamChannelsForUser,
   fetchConversationsForUserAndTeam,
 } from "@/services/conversationService";
 
@@ -57,18 +57,22 @@ function UnreadMessagesIcon({ count }: { count: number }) {
 
 // channel card for "Admins" and "Team"
 function ChannelCard({ channel }: { channel: Channel }) {
-  const time = formatChatTime(channel.updatedAt);
+  const time = channel.hasMessage
+    ? formatChatTime(channel.updatedAt)
+    : null;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
         `${channel.name} channel. ` +
-        `Last message from ${channel.lastSender} at ${time}: ${channel.lastMessage}` +
+        (channel.hasMessage
+          ? `Last message from ${channel.lastSender} at ${time}: ${channel.lastMessage}`
+          : "") +
         (channel.unread > 0 ? `. ${channel.unread} unread` : "")
       }
       onPress={() => {
-        // TODO: navigate to the chosen channel
+        router.push(`/tabs/chats/${channel.conversationId}`);
       }}
       className="w-full flex-row items-start gap-3.5 rounded-lg bg-[#2E2E2E] p-4 active:opacity-80"
     >
@@ -88,22 +92,30 @@ function ChannelCard({ channel }: { channel: Channel }) {
           >
             {channel.name}
           </Text>
-          <Text className="font-sans text-[18px] leading-[26px] text-ink-muted-dark">
-            {time}
-          </Text>
+          {time && (
+            <Text className="font-sans text-[18px] leading-[26px] text-ink-muted-dark">
+              {time}
+            </Text>
+          )}
         </View>
 
         {/* channel details */}
-        <View className="flex-row items-center gap-2 pt-0.5">
-          <Text
-            numberOfLines={2}
-            className="flex-1 font-sans text-[18px] leading-[26px] text-white"
-          >
-            <Text className="font-sans-bold">{channel.lastSender}:</Text>{" "}
-            {channel.lastMessage}
-          </Text>
-          {channel.unread > 0 && <UnreadMessagesIcon count={channel.unread} />}
-        </View>
+        {(channel.hasMessage || channel.unread > 0) && (
+          <View className="flex-row items-center gap-2 pt-0.5">
+            {channel.hasMessage && (
+              <Text
+                numberOfLines={2}
+                className="flex-1 font-sans text-[18px] leading-[26px] text-white"
+              >
+                <Text className="font-sans-bold">{channel.lastSender}:</Text>{" "}
+                {channel.lastMessage}
+              </Text>
+            )}
+            {channel.unread > 0 && (
+              <UnreadMessagesIcon count={channel.unread} />
+            )}
+          </View>
+        )}
       </View>
     </Pressable>
   );
@@ -174,6 +186,28 @@ function NoTeamState() {
   );
 }
 
+function FetchErrorState({
+  title,
+  error,
+}: {
+  title: string;
+  error: unknown;
+}) {
+  return (
+    <View
+      accessibilityRole="alert"
+      className="flex-1 items-center justify-center gap-2 px-5"
+    >
+      <Text className="text-center font-sans-bold text-[20px] text-white">
+        {title}
+      </Text>
+      <Text className="text-center font-sans text-[18px] text-ink-muted-dark">
+        {error instanceof Error ? error.message : "An unexpected error occurred."}
+      </Text>
+    </View>
+  );
+}
+
 // chat screen
 export default function ChatsScreen() {
   const [section, setSection] = useState<Section>("channels");
@@ -183,16 +217,16 @@ export default function ChatsScreen() {
   const headerRef = useRef<ComponentRef<typeof View>>(null);
   const [headerBottom, setHeaderBottom] = useState(0);
 
-  const [profile, setProfile] = useState<Pick<
-    UserProfile,
-    "userId" | "role"
-  > | null>(null);
+  const [profile, setProfile] = useState<{ userId: string; role: Role } | null>(
+    null,
+  );
   const [isProfileLoading, setIsProfileLoading] = useState(true);
 
   const {
     data: teams = [],
     isLoading: isTeamsLoading,
     isError: isTeamsError,
+    error: teamsError,
   } = useQuery<TeamOption[]>({
     queryKey: ["chatTeams", profile?.userId],
     enabled: profile !== null,
@@ -202,10 +236,7 @@ export default function ChatsScreen() {
       }
 
       const teamIds = await getUsersTeams(profile.userId);
-      return fetchTeamOptions(
-        teamIds.map((id) => id.toString()),
-        profile.role,
-      );
+      return fetchTeamOptions(teamIds, profile.role);
     },
   });
 
@@ -214,7 +245,8 @@ export default function ChatsScreen() {
 
   const { data: conversations = [],
     isLoading: isConvLoading,
-    isError: isConvError, } = useQuery<MessageRowConversation[]>({
+    isError: isConvError,
+    error: conversationsError, } = useQuery<MessageRowConversation[]>({
     queryKey: ["chatConversations", profile?.userId, team?.teamId],
     enabled: profile !== null && team !== undefined,
     queryFn: async () => {
@@ -223,7 +255,7 @@ export default function ChatsScreen() {
       }
 
       const conversationList = await fetchConversationsForUserAndTeam(
-        profile.userId.toString(),
+        profile.userId,
         team.teamId,
         "dm",
       );
@@ -233,7 +265,9 @@ export default function ChatsScreen() {
 
   const { data: channels = [],
     isLoading: isChannelsLoading,
-    isError: isChannelsError, } = useQuery<Channel[]>({
+    isFetching: isChannelsFetching,
+    isError: isChannelsError,
+    error: channelsError, } = useQuery<Channel[]>({
     queryKey: ["chatChannels", profile?.userId, team?.teamId],
     enabled: profile !== null && team !== undefined,
     queryFn: async () => {
@@ -241,20 +275,33 @@ export default function ChatsScreen() {
         throw new Error("User profile and selected team are required.");
       }
 
-      const conversationList = await fetchConversationsForUserAndTeam(
-        profile.userId.toString(),
+      const userChannels = await fetchOrCreateTeamChannelsForUser(
+        profile.userId,
         team.teamId,
-        "group",
-      );
-      const userChannels = await categorizeChannels(
-        conversationList,
-        profile.userId.toString(),
       );
       return (await convertUserChannelsToChannels(userChannels)).sort(
         byMostRecent,
       );
     },
   });
+
+  useEffect(() => {
+    if (isTeamsError && teamsError) {
+      console.error("Chat teams query failed:", teamsError);
+    }
+  }, [isTeamsError, teamsError]);
+
+  useEffect(() => {
+    if (isConvError && conversationsError) {
+      console.error("Chat conversations query failed:", conversationsError);
+    }
+  }, [isConvError, conversationsError]);
+
+  useEffect(() => {
+    if (isChannelsError && channelsError) {
+      console.error("Chat channels query failed:", channelsError);
+    }
+  }, [isChannelsError, channelsError]);
 
   useEffect(() => {
     const loadUserProfile = async () => {
@@ -265,9 +312,13 @@ export default function ChatsScreen() {
         setIsProfileLoading(false);
         return;
       }
+      console.log("Chats current user UID:", uid);
       try {
-        const userProfile = await getUserProfile(uid);
-        setProfile(userProfile);
+        const userProfile = await getProfile(uid);
+        if (!userProfile.role) {
+          throw new Error("Your Firestore profile is missing a role.");
+        }
+        setProfile({ userId: uid, role: userProfile.role });
       } catch (error) {
         console.error("Failed to load user profile:", error);
         Alert.alert(
@@ -285,7 +336,9 @@ export default function ChatsScreen() {
   const isPageLoading =
     isProfileLoading ||
     isTeamsLoading ||
-    (isConvLoading || isChannelsLoading);
+    isConvLoading ||
+    isChannelsLoading ||
+    isChannelsFetching;
 
   const emptyState = (message: string) =>
     LOADING ? (
@@ -383,6 +436,15 @@ export default function ChatsScreen() {
             Loading...
           </Text>
         </View>
+      ) : isTeamsError ? (
+        <FetchErrorState title="Unable to load teams" error={teamsError} />
+      ) : section === "channels" && isChannelsError ? (
+        <FetchErrorState title="Unable to load channels" error={channelsError} />
+      ) : section === "messages" && isConvError ? (
+        <FetchErrorState
+          title="Unable to load conversations"
+          error={conversationsError}
+        />
       ) : section === "channels" && !team ? (
         <NoTeamState />
       ) : section === "channels" ? (

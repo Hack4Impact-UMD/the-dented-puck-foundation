@@ -1,5 +1,5 @@
 import { auth } from "@/firebase";
-import { getUserProfile, type UserProfile } from "@/services/authService";
+import { getProfile } from "@/services/profileService";
 import { createConversation } from "@/services/conversationService";
 import {
   createShortUserInfoSearch,
@@ -9,7 +9,7 @@ import {
   isUserStaff,
   searchShortUserInfoList,
 } from "@/services/teamService";
-import { ShortUserInfo } from "@/types";
+import type { Role, ShortUserInfo } from "@/types";
 import Ionicons from "@react-native-vector-icons/ionicons";
 import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
@@ -50,11 +50,11 @@ function RecipientCard({
       }`}
     >
       <Text className="shrink font-sans text-[18px] leading-[26px] text-white">
-        {member.username} · {member.role}
+        {member.name} · {member.role}
       </Text>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Remove ${member.username}`}
+        accessibilityLabel={`Remove ${member.name}`}
         onPress={onRemove}
         className="h-10 w-10 items-center justify-center"
       >
@@ -78,7 +78,7 @@ function MemberRow({
     <Pressable
       accessibilityRole="checkbox"
       accessibilityState={{ checked: selected }}
-      accessibilityLabel={`${member.username}, ${member.role}`}
+      accessibilityLabel={`${member.name}, ${member.role}`}
       onPress={onToggle}
       className="min-h-16 flex-row items-center gap-3.5 border-b border-[#2B2B2B] py-2"
     >
@@ -89,13 +89,13 @@ function MemberRow({
         }`}
       >
         <Text className="font-sans-bold text-[18px] leading-[26px] text-on-brand">
-          {initials(member.username)}
+          {initials(member.name)}
         </Text>
       </View>
 
       <View className="min-w-0 flex-1">
         <Text className="font-sans-bold text-[18px] leading-[26px] text-white">
-          {member.username}
+          {member.name}
         </Text>
         <Text className="font-sans text-[18px] leading-[26px] text-ink-muted-dark">
           {member.role}
@@ -164,10 +164,9 @@ export default function NewMessageScreen() {
   const params = useLocalSearchParams();
   const teamId: string = typeof params.teamId === "string" ? params.teamId : "";
 
-  const [profile, setProfile] = useState<Pick<
-    UserProfile,
-    "userId" | "role"
-  > | null>(null);
+  const [profile, setProfile] = useState<{ userId: string; role: Role } | null>(
+    null,
+  );
 
   const isCurrentUserStaff = profile
     ? isUserStaff(profile.role)
@@ -188,9 +187,12 @@ export default function NewMessageScreen() {
       }
       // validate that currently logged in user is part of the current team
       try {
-        const userProfile = await getUserProfile(uid);
+        const userProfile = await getProfile(uid);
+        if (!userProfile.role) {
+          throw new Error("Your Firestore profile is missing a role.");
+        }
         const isCurrentUserInTeam = await isUserInTeam(
-          userProfile.userId.toString(),
+          uid,
           teamId,
         );
 
@@ -199,7 +201,7 @@ export default function NewMessageScreen() {
           return;
         }
         // set the state var for currently logged in user
-        setProfile(userProfile);
+        setProfile({ userId: uid, role: userProfile.role });
       } catch (error) {
         console.error("Failed to validate team membership:", error);
         Alert.alert(
@@ -218,19 +220,25 @@ export default function NewMessageScreen() {
   // onto an object with the user's name, role, userId and selected status
   const {
     data: fullTeamShortUserList = [],
-    isLoading: isTeamLoading,
-    isError,
+    // isLoading: isTeamLoading,
+    // isError,
   } = useQuery<ShortUserInfo[]>({
-    queryKey: [`ShortUserInfo-team_${teamId}`],
-    enabled: teamId.trim() !== "",
+    queryKey: [`ShortUserInfo-team_${teamId}`, profile?.userId],
+    enabled: teamId.trim() !== "" && profile !== null,
     queryFn: async () => {
+      if (!profile) {
+        throw new Error("User profile is not available.");
+      }
+
       const teamUserIds = await getTeamsUserIds(teamId);
       const shortUserInfoList = await Promise.all(
-        teamUserIds.map((userId) => getShortUserInfo(userId)),
+        teamUserIds
+          .filter((userId) => userId !== profile.userId)
+          .map((userId) => getShortUserInfo(userId)),
       );
       const sortedShortUserInfoList = shortUserInfoList.sort(
         (shortUserInfo1: ShortUserInfo, shortUserInfo2: ShortUserInfo) =>
-          shortUserInfo1.username.localeCompare(shortUserInfo2.username),
+          shortUserInfo1.name.localeCompare(shortUserInfo2.name),
       );
       return sortedShortUserInfoList;
     },
@@ -280,7 +288,7 @@ export default function NewMessageScreen() {
 
     const participantIds = Array.from(
       new Set([
-        profile.userId.toString(),
+        profile.userId,
         ...selectedIds,
       ]),
     );
@@ -303,11 +311,11 @@ export default function NewMessageScreen() {
   const sections = (() => {
     return [
       {
-        title: "Coaches and staff",
+        title: "Coaches and Staff",
         data: filteredMembers.filter((m) => isUserStaff(m)),
       },
       {
-        title: "Players",
+        title: "Players and Contacts",
         data: filteredMembers.filter((m) => !isUserStaff(m)),
       },
     ].filter((s) => s.data.length > 0);

@@ -142,7 +142,11 @@ export type TeamWithDistance = {
 
 // get one team by document ID or teamId field
 export async function getTeam(teamId: string): Promise<TeamWithId | null> {
-  if (!teamId) return null;
+  console.info("[teamService] Looking up team.", { teamId });
+  if (!teamId) {
+    console.info("[teamService] Team lookup skipped for an empty ID.");
+    return null;
+  }
 
   const mapTeamData = (id: string, data: Record<string, any>): TeamWithId => ({
     id,
@@ -157,15 +161,34 @@ export async function getTeam(teamId: string): Promise<TeamWithId | null> {
   // 1. Direct doc lookup by document ID
   const snapshot = await getDoc(doc(db, "Teams", teamId));
   if (snapshot.exists()) {
-    return mapTeamData(snapshot.id, snapshot.data());
+    const team = mapTeamData(snapshot.id, snapshot.data());
+    console.info("[teamService] Team found by document ID.", {
+      requestedTeamId: teamId,
+      teamId: team.id,
+      name: team.name,
+    });
+    return team;
   }
+  console.info("[teamService] Team document ID lookup missed.", {
+    teamId,
+  });
 
   // 2. Fallback: try prefix "team_" if not already present
   if (!teamId.startsWith("team_")) {
     const prefixedSnap = await getDoc(doc(db, "Teams", `team_${teamId}`));
     if (prefixedSnap.exists()) {
-      return mapTeamData(prefixedSnap.id, prefixedSnap.data());
+      const team = mapTeamData(prefixedSnap.id, prefixedSnap.data());
+      console.info("[teamService] Team found by prefixed document ID.", {
+        requestedTeamId: teamId,
+        teamId: team.id,
+        name: team.name,
+      });
+      return team;
     }
+    console.info("[teamService] Prefixed team lookup missed.", {
+      teamId,
+      prefixedTeamId: `team_${teamId}`,
+    });
   }
 
   // 3. Fallback: query by teamId field (as number or string)
@@ -177,9 +200,18 @@ export async function getTeam(teamId: string): Promise<TeamWithId | null> {
   const querySnap = await getDocs(q);
   if (!querySnap.empty) {
     const foundDoc = querySnap.docs[0];
-    return mapTeamData(foundDoc.id, foundDoc.data());
+    const team = mapTeamData(foundDoc.id, foundDoc.data());
+    console.info("[teamService] Team found by teamId field.", {
+      requestedTeamId: teamId,
+      teamId: team.id,
+      name: team.name,
+    });
+    return team;
   }
 
+  console.info("[teamService] Team lookup returned no result.", {
+    teamId,
+  });
   return null;
 }
 
@@ -192,6 +224,16 @@ export function getSeasonLabel(date = new Date()): string {
 function currentUserId() {
   if (!auth.currentUser) throw new Error("You need to be signed in.");
   return auth.currentUser.uid;
+}
+
+// Query both string and numeric forms for IDs stored with mixed Firestore types.
+// -- Since sometimes IDs can be stored as ints in 
+// firestore but are worked wit locally as strings.
+export function firestoreIdVariants(id: string): (string | number)[] {
+  const numericId = Number(id);
+  return id.trim() !== "" && Number.isSafeInteger(numericId)
+    ? [id, numericId]
+    : [id];
 }
 
 // A query rather than a get by ID: the rules let players read their own teamMemberships,
@@ -363,18 +405,29 @@ export function sortTeamsByProximity(
     .sort((team1, team2) => team1.distanceMiles - team2.distanceMiles);
 }
 
-// Fetch a specific user's name and role
-// (using username for now until name is added into schema)
+// Fetch a specific user's name and role.
 export async function getShortUserInfo(userId: string): Promise<ShortUserInfo> {
-  const snapshot = await getDoc(doc(db, "Users", `user_${userId}`));
+  console.info("[teamService] Fetching user profile summary.", { userId });
+  const snapshot = await getDoc(doc(db, "Users", userId));
   if (!snapshot.exists()) {
     throw new Error("User document doesn't exist.");
   }
-  return {
-    username: snapshot.data().username,
-    role: snapshot.data().role as Role,
-    userId: snapshot.data().userId.toString(),
+  const data = snapshot.data();
+  const firstName =
+    typeof data.firstName === "string" ? data.firstName.trim() : "";
+  const lastName =
+    typeof data.lastName === "string" ? data.lastName.trim() : "";
+  const userInfo = {
+    name: [firstName, lastName].filter(Boolean).join(" "),
+    role: data.role as Role,
+    userId: snapshot.id,
   };
+  console.info("[teamService] User profile summary fetched.", {
+    userId: userInfo.userId,
+    role: userInfo.role,
+    hasName: Boolean(userInfo.name),
+  });
+  return userInfo;
 }
 
 // Returns a boolean of whether a user belongs to a specific team or not
@@ -382,23 +435,27 @@ export async function isUserInTeam(
   userId: string,
   teamId: string,
 ): Promise<boolean> {
-  const snapshot = await getDocs(
-    query(
-      collection(db, "UserToTeam"),
-      where("userId", "==", userId),
-      where("teamId", "==", teamId),
-      where("status", "==", "active"),
-      limit(1),
+  const snapshots = await Promise.all(
+    firestoreIdVariants(teamId).map((firestoreTeamId) =>
+      getDocs(
+        query(
+          collection(db, "UserToTeam"),
+          where("userId", "==", userId),
+          where("teamId", "==", firestoreTeamId),
+          where("status", "==", "active"),
+          limit(1),
+        ),
+      ),
     ),
   );
-  return !snapshot.empty;
+  return snapshots.some((snapshot) => !snapshot.empty);
 }
 
 // creates a Fuse to search a ShortUserInfo list
 // searches by name of user
 export function createShortUserInfoSearch(userList: ShortUserInfo[]) {
   return new Fuse<ShortUserInfo>(userList, {
-    keys: ["username"],
+    keys: ["name"],
     threshold: 0.3,
     ignoreLocation: true,
   });
@@ -413,7 +470,8 @@ export function searchShortUserInfoList(
 }
 
 // Fetch the id's of the active teams that a user belongs to.
-export async function getUsersTeams(userId: number): Promise<number[]> {
+export async function getUsersTeams(userId: string): Promise<string[]> {
+  console.info("[teamService] Fetching active team memberships.", { userId });
   const snapshot = await getDocs(
     query(
       collection(db, "UserToTeam"),
@@ -421,23 +479,56 @@ export async function getUsersTeams(userId: number): Promise<number[]> {
       where("status", "==", "active"),
     ),
   );
-  return snapshot.docs.map(
-    (teamMembership) => teamMembership.data().teamId as number,
+  const teamIds = snapshot.docs.map((teamMembership) =>
+    String(teamMembership.data().teamId),
   );
+  console.info("[teamService] Active team memberships fetched.", {
+    userId,
+    membershipCount: snapshot.size,
+    teamIds,
+  });
+  return teamIds;
 }
 
 // Fetch the id's of the active members of a specific team
 export async function getTeamsUserIds(teamId: string): Promise<string[]> {
-  const snapshot = await getDocs(
-    query(
-      collection(db, "UserToTeam"),
-      where("teamId", "==", teamId),
-      where("status", "==", "active"),
+  const teamIdVariants = firestoreIdVariants(teamId);
+  console.info("[teamService] Fetching active team members.", {
+    teamId,
+    teamIdVariants,
+  });
+  const snapshots = await Promise.all(
+    teamIdVariants.map(async (firestoreTeamId) => {
+      const snapshot = await getDocs(
+        query(
+          collection(db, "UserToTeam"),
+          where("teamId", "==", firestoreTeamId),
+          where("status", "==", "active"),
+        ),
+      );
+      console.info("[teamService] Team membership query completed.", {
+        teamId,
+        firestoreTeamId,
+        membershipCount: snapshot.size,
+      });
+      return snapshot;
+    }),
+  );
+  const userIds = [
+    ...new Set(
+      snapshots.flatMap((snapshot) =>
+        snapshot.docs.map((teamMembership) =>
+          String(teamMembership.data().userId),
+        ),
+      ),
     ),
-  );
-  return snapshot.docs.map(
-    (teamMembership) => teamMembership.data().userId.toString(),
-  );
+  ];
+  console.info("[teamService] Active team members fetched.", {
+    teamId,
+    memberCount: userIds.length,
+    userIds,
+  });
+  return userIds;
 }
 
 // Fetch and sort teams into options for the chat team dropdown.
@@ -446,26 +537,38 @@ export async function fetchTeamOptions(
   teamIds: string[],
   role: Role,
 ): Promise<TeamOption[]> {
+  console.info("[teamService] Building chat team options.", {
+    teamIds,
+    role,
+  });
   const options = await Promise.all(
     teamIds.map(async (teamId) => {
-      const [team, userIds] = await Promise.all([
-        fetchTeam(teamId),
+      const [team, memberIds] = await Promise.all([
+        getTeam(teamId),
         getTeamsUserIds(teamId),
       ]);
+      if (!team) {
+        throw new Error(`Team ${teamId} was not found.`);
+      }
 
       return {
-        teamId: team.id,
+        teamId: String(teamId),
         name: team.name,
         role,
-        memberCount: userIds.length,
+        memberCount: memberIds.length,
         unread: Math.floor(Math.random() * 3),
       };
     }),
   );
 
-  return options
+  const sortedOptions = options
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((option, index) => ({ ...option, id: String(index + 1) }));
+  console.info("[teamService] Chat team options built.", {
+    optionCount: sortedOptions.length,
+    options: sortedOptions,
+  });
+  return sortedOptions;
 }
 
 // Fetch a team object based on its team ID

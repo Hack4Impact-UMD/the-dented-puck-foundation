@@ -8,7 +8,9 @@ export type UserChannels = {
 };
 export type Channel = {
   id: string;
+  conversationId: string;
   name: string;
+  hasMessage: boolean;
   lastSender: string;
   lastMessage: string;
   updatedAt: number;
@@ -33,7 +35,7 @@ export interface User {
 
 export type ShortUserInfo = {
   userId: string;
-  username: string;
+  name: string;
   role: Role;
 };
 
@@ -76,6 +78,7 @@ export interface Conversation {
   teamId?: string;
   type: ConversationType;
   participantIds: string[];
+  channelKind?: "admins" | "team";
   lastMessage?: { id: string; text: string; senderId: string; timeSent: Date; deletedAt?: Date };
 }
 
