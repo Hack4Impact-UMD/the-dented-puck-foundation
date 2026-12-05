@@ -1,5 +1,5 @@
 import { useRef, useState, type RefObject } from 'react';
-import { AccessibilityInfo, Pressable, ScrollView, Text, type TextInputInstance } from 'react-native';
+import { AccessibilityInfo, Pressable, ScrollView, type TextInputInstance } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 
@@ -36,30 +36,36 @@ export default function TimePickerScreen() {
   const [startM, setStartM] = useState<Meridiem>(initStartM ?? 'AM');
   const [end, setEnd] = useState(initEnd);
   const [endM, setEndM] = useState<Meridiem>(initEndM ?? 'PM');
-  const [error, setError] = useState<{ field: 'start' | 'end'; msg: string } | null>(null);
+  // each field's error, shown under that field (both can show at once)
+  const [errors, setErrors] = useState<{ start?: string; end?: string }>({});
   const startRef = useRef<TextInputInstance>(null);
   const endRef = useRef<TextInputInstance>(null);
 
-  // clears the time error whenever a field changes
-  const edit = <T,>(set: (v: T) => void) => (v: T) => {
+  // clears that field's error whenever it changes
+  const edit = <T,>(field: 'start' | 'end', set: (v: T) => void) => (v: T) => {
     set(v);
-    setError(null);
+    setErrors((e) => ({ ...e, [field]: undefined }));
   };
 
   // Save Time button functionality
   const save = () => {
-    // shows the error under the field and moves screen reader focus to that field
-    const showError = (field: 'start' | 'end', msg: string) => {
-      setError({ field, msg });
-      const ref: RefObject<TextInputInstance | null> = field === 'start' ? startRef : endRef;
+    const startError = !start ? 'Enter a start time' : !isValidTime(start) ? 'Enter a start time like 10:00' : undefined;
+    const endError =
+      !end ? 'Enter an end time'
+      : !isValidTime(end) ? 'Enter an end time like 10:00'
+      : !startError && toMinutes(end, endM) <= toMinutes(start, startM) ? `End time must be after ${start} ${startM}`
+      : undefined;
+
+    if (startError || endError) {
+      setErrors({ start: startError, end: endError });
+      // move screen reader focus to the first field with an error
+      const ref: RefObject<TextInputInstance | null> = startError ? startRef : endRef;
       // wait for the error to render for the screen reader to process the focus change
       setTimeout(() => {
         if (ref.current) AccessibilityInfo.sendAccessibilityEvent(ref.current, 'focus');
       }, 300);
-    };
-    if (!isValidTime(start)) return showError('start', 'Enter a time in format hh:mm.');
-    if (!isValidTime(end)) return showError('end', 'Enter a time in format hh:mm.');
-    if (toMinutes(end, endM) <= toMinutes(start, startM)) return showError('end', 'End time must be after start time.');
+      return;
+    }
 
     // dismissTo returns to the existing event creation screen instead of pushing a new copy
     router.dismissTo({
@@ -93,25 +99,23 @@ export default function TimePickerScreen() {
         label="Enter start time"
         accessibilityLabel="Start time"
         value={start}
-        onChangeValue={edit(setStart)}
+        onChangeValue={edit('start', setStart)}
         meridiem={startM}
-        onChangeMeridiem={edit(setStartM)}
-        error={error?.field === 'start' ? error.msg : undefined}
+        onChangeMeridiem={edit('start', setStartM)}
+        error={errors.start}
       />
       <TimeField
         ref={endRef}
         label="Enter end time"
         accessibilityLabel="End time"
         value={end}
-        onChangeValue={edit(setEnd)}
+        onChangeValue={edit('end', setEnd)}
         meridiem={endM}
-        onChangeMeridiem={edit(setEndM)}
-        error={error?.field === 'end' ? error.msg : undefined}
+        onChangeMeridiem={edit('end', setEndM)}
+        error={errors.end}
       />
-      {/* error shown above Save Time button */}
-      {!!error && <Text aria-hidden className="font-sans text-lg text-danger-dark">{error.msg}</Text>}
       <AppButton
-        title="Save Time"
+        title="Save time"
         accessibilityLabel="Save time" 
         variant="secondary" onPress={save} 
         className="w-full px-4"
