@@ -18,6 +18,8 @@ export type ActionSheetAction = {
   label: string;
   icon?: ComponentType<SvgProps>;
   onPress: () => void;
+  /** `danger`: red icon and text, for actions like "Delete message". */
+  tone?: 'default' | 'danger';
   /** Spoken text for this action. Defaults to `label`. */
   screenReader?: ScreenReaderControlText;
 };
@@ -74,8 +76,6 @@ export function ActionSheet({ visible, title, actions, onClose, cancelLabel = 'C
                   index < actions.length - 1 ? 'border-b border-line-dark' : ''
                 }`}
               >
-                {Icon ? <Icon width={24} height={24} color={colors.brand} /> : null}
-                <Text className="font-sans text-body text-white">{action.label}</Text>
               </Pressable>
             );
           })}

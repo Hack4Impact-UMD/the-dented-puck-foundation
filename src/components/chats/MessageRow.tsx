@@ -18,7 +18,14 @@ function initials(name: string) {
 }
 
 // display the rows of messages under "Messages" section tab
-export default function MessageRow({ conversation }: { conversation: MessageRowConversation }) {
+export default function MessageRow({
+  conversation,
+  onPress,
+}: {
+  conversation: MessageRowConversation;
+  /** Opens the conversation. */
+  onPress?: () => void;
+}) {
   const { participants, isStaff, lastMessage, updatedAt, unread } = conversation;
   const title = participants.join(', ');
   const time = formatChatTime(updatedAt);
@@ -30,9 +37,7 @@ export default function MessageRow({ conversation }: { conversation: MessageRowC
       accessibilityLabel={
         `${title}, ${time}. ${lastMessage}` + (hasUnread ? `. ${unread} unread` : '')
       }
-      onPress={() => {
-        // TODO: open the message conversation
-      }}
+      onPress={onPress}
       className="flex-row items-center gap-3.5 border-b border-[#2B2B2B] py-3.5 active:opacity-80"
     >
       {/* chat's avatar logo */}

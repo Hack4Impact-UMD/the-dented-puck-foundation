@@ -583,17 +583,21 @@ ring and a pencil badge. Usually opens an [`ActionSheet`](#actionsheet).
 
 ### MessageComposer
 
-Bottom bar of a conversation (7220, 7300): "+" attach button and the message field.
+Bottom bar of a conversation (7220, 7300): the message field (grows to about five lines) and a
+Send button. Reading order: editing banner and Cancel, field, Send.
 
 | Prop | Type | Default | Description |
 | :-- | :-- | :-- | :-- |
 | `value` / `onChangeText` | | required | Controlled. |
-| `onSend` | `() => void` | required | Keyboard Send key. |
-| `onAttach` | `() => void` | — | Shows the "+" button. |
+| `onSend` | `() => void` | required | The Send button. |
+| `canSend` | `boolean` | there is text | Send is disabled (and reads "dimmed") when false. |
 | `placeholder` | `string` | required | "Message Jordan P." |
+| `editing` | `{ onCancel }` | — | "Editing message" banner with Cancel; Send becomes "Save edit" with a check. |
+
+`screenReaderParts`: `input`\*, `send`†, `cancelEdit`†.
 
 ```tsx
-<MessageComposer value={draft} onChangeText={setDraft} onSend={send} onAttach={attach} placeholder="Message #team" />
+<MessageComposer value={draft} onChangeText={setDraft} onSend={send} placeholder="Message #team" />
 ```
 
 **Source:** [`ui/MessageComposer.tsx`](ui/MessageComposer.tsx)
@@ -1259,10 +1263,23 @@ Title and sender at the top of a notification (6900).
 | [`ConversationRow`](chat/ConversationRow.tsx) | 7200 | `name`, `avatarTone`, `time`, `lastMessage`, `unread`, `onPress`. Unread messages are bold. |
 | [`ConversationHeader`](chat/ConversationHeader.tsx) | 7220, 7300 | `title`, `subtitle`, `kind` (`person` / `channel`), `onBack`, `onInfo`. |
 | [`DateDivider`](chat/DateDivider.tsx) | 7220, 7300 | `label` ("Today"). |
-| [`MessageBubble`](chat/MessageBubble.tsx) | 7220 | `text`, `time`, `direction` (`incoming` / `outgoing`), `sender`. |
-| [`ChannelMessage`](chat/ChannelMessage.tsx) | 7300 | `sender`, `role` (yellow tag), `text`, `time`, `avatarTone`. |
+| [`MessageBubble`](chat/MessageBubble.tsx) | 7220 | `text`, `time`, `direction` (`incoming` / `outgoing`), `sender`, plus the shared message props below. |
+| [`ChannelMessage`](chat/ChannelMessage.tsx) | 7300 | `sender`, `role` (yellow tag), `text`, `time`, `avatarTone`, `isOwn` (name reads "{sender} (You)"), plus the shared message props below. |
+| [`MessageList`](chat/MessageList.tsx) | 7220, 7300 | `messages` (oldest first), `renderMessage`, `variant` (`dm` / `channel` spacing), `empty`, `reduceMotion`. Adds a `DateDivider` per day, opens at the newest message and follows new ones and the keyboard. Not inverted, so screen readers read in order. |
+| [`ChatRoom`](chat/ChatRoom.tsx) | 7220, 7300 | Composition used by both chat screens: header slot, live list (`useMessages`), composer, Edit / Delete sheet. The screen passes `renderMessage`. |
 | [`ChannelIdentity`](chat/ChannelIdentity.tsx) | 7310 | `name`, `detail`. |
 | [`MessageComposer`](#messagecomposer) | 7220, 7300 | |
+
+**Shared message props** (`MessageBubble`, `ChannelMessage`):
+
+| Prop | Description |
+| :-- | :-- |
+| `edited` | Adds "· edited" after the time, and ", edited" to the spoken label. |
+| `deleted` | Shows "Message deleted" (outlined bubble in a DM) and drops actions. |
+| `onLongPress` | Long press on the message; the screens open the Edit / Delete `ActionSheet`. |
+| `actions` | `{ key, label, onPress }[]`, offered as screen-reader actions (VoiceOver rotor, TalkBack actions), so Edit and Delete don't need the gesture. |
+
+`ActionSheet` actions also take `tone: 'danger'` (red icon and text), used for "Delete message".
 
 "New message", "Start conversation", and "Done" are `AppButton` with `size="compact"` (52 px, 8 px
 corners, 18 px text). A disabled `secondary` `AppButton` is drawn as Figma's grey outline (7211).
@@ -1430,7 +1447,7 @@ tabs are [`TabBarButton`](#tabbarbutton-tabbaricon-tabbarlabel).
 | Chat | 7100–7130 Channels | `ChatListHeader`, `TeamSwitcherMenu`, `TabStrip`, `ChannelCard`, `CenteredMessage` |
 | | 7200 Messages | `ChatListHeader`, `TabStrip`, `AppButton size="compact"`, `ConversationRow` |
 | | 7210–7211 New message | `ScreenHeader` ("< Cancel"), `AlertBanner`, `Chip`, `SearchField`, `SectionHeader size="muted"`, `ListRow` with `selected` / `unselected`, `AppButton size="compact"` |
-| | 7220, 7300 Conversation, channel | `ConversationHeader`, `DateDivider`, `MessageBubble`, `ChannelMessage`, `MessageComposer` |
+| | 7220, 7300 Conversation, channel | `ChatRoom` with `ConversationHeader`, `MessageList` (`DateDivider`), `MessageBubble` / `ChannelMessage`, `MessageComposer`, `ActionSheet`. Screens: `app/chat/dm/[conversationId]`, `app/chat/channel/[conversationId]` |
 | | 7310–7311 Channel info, notifications | `ScreenHeader`, `ChannelIdentity`, `SectionHeader size="small"`, `ListGroup`, `ListRow`, `RadioCard`, `ChoiceButton`, `AppButton size="compact"` |
 | Account | 8100 Account | `AppText variant="h2"`, `PhotoButton`, `ListRow` (settings), `AuthButton` |
 | | 8110–8171 Edit name, gender, age, email, phone, hockey #, location | `ScreenHeader` ("Cancel", large title), `AuthTextField` (`readOnly` current email), `SelectField`, `PasswordField`, `ToggleCard`, `AuthErrorMessage`, `VerifyEmailContent`, `AuthButton` |
@@ -1470,3 +1487,4 @@ Pure functions in [`events/eventFormat.ts`](events/eventFormat.ts), used for bot
   - The closed `SelectField` keeps its chevron on the right, as in the open dropdown and account screens; some registration frames put it right after "Select".
   - Header back buttons on the Home sub-screens are 30 px icons with no padding in Figma; `ScreenHeader` gives every action a 48 px target.
   - The toggle card's description is Source Sans Pro 16 px in Figma; the library uses `text-small` (16.5 px, the floor).
+- Chat additions not in the hi-fi screens (2026-11-30): the composer's Send button, the "Editing message" banner, "· edited", "Message deleted", "{name} (You)" on your own channel messages, and the Edit / Delete sheet. Message bubbles are 78% of the row instead of a fixed 250 px so they wrap better at large text sizes. The direct-message header has no info button yet (no Figma frame for it).

@@ -76,10 +76,10 @@ export function ConversationHeader({
             <Avatar name={title} size={40} tone={avatarTone} />
           )}
           <View className="flex-1">
-            <Text numberOfLines={1} className="font-sans-bold text-[21px] leading-7 text-white">
+            <Text numberOfLines={2} className="font-sans-bold text-[21px] leading-7 text-white">
               {title}
             </Text>
-            {subtitle ? <Text numberOfLines={1} className="font-sans text-body text-ink-muted-dark">{subtitle}</Text> : null}
+            {subtitle ? <Text numberOfLines={2} className="font-sans text-body text-ink-muted-dark">{subtitle}</Text> : null}
           </View>
         </View>
       </ScreenHeader>

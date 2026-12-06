@@ -29,7 +29,7 @@ export async function fetchConversationsForUserAndTeam(
   teamId: string,
   type: ConversationType,
 ): Promise<ConversationWithId[]> {
-  const snapshot = await getDocs(collection(db, "Conversation"));
+  const snapshot = await getDocs(collection(db, "Conversations"));
 
   return snapshot.docs.flatMap((conversationSnapshot) => {
     const conversation = conversationSnapshot.data();
@@ -66,7 +66,7 @@ export async function convertConvListToMessageRowConvList(
       // Messages are nested under the Firestore document, whose ID has a prefix.
       const messagesRef = collection(
         db,
-        "Conversation",
+        "Conversations",
         `conversation_${conversation.id}`,
         "messages",
       );
@@ -165,7 +165,7 @@ export async function createConversation(
     );
   }
 
-  const snapshot = await getDocs(collection(db, "Conversation"));
+  const snapshot = await getDocs(collection(db, "Conversations"));
   // Get the most recent message
   const largestConversationId = snapshot.docs.reduce((largest, document) => {
     const conversationId = Number(document.data().conversationId);
@@ -181,7 +181,7 @@ export async function createConversation(
     type,
     participantIds,
   };
-  await setDoc(doc(db, "Conversation", `conversation_${conversationId}`), {
+  await setDoc(doc(db, "Conversations", `conversation_${conversationId}`), {
     conversationId,
     teamId,
     participantIds,
@@ -241,7 +241,7 @@ async function fetchLatestConversationMessage(
     query(
       collection(
         db,
-        "Conversation",
+        "Conversations",
         `conversation_${conversationId}`,
         "messages",
       ),

@@ -1,6 +1,8 @@
 import { auth } from "@/firebase";
 import { getUserProfile, type UserProfile } from "@/services/authService";
 import { createConversation } from "@/services/conversationService";
+import { roleLabel } from "@/utils/chatFormat";
+import { openDirectMessage } from "@/utils/chatNavigation";
 import {
   createShortUserInfoSearch,
   getShortUserInfo,
@@ -291,7 +293,12 @@ export default function NewMessageScreen() {
         participantIds,
         "dm",
       );
-      router.push(`/tabs/chats/${conversation.id}`);
+      openDirectMessage({
+        conversationId: conversation.id,
+        name: selected.map((member) => member.username).join(", "),
+        subtitle: selected.length === 1 ? roleLabel(selected[0].role) : undefined,
+        tone: selected.length === 1 && isUserStaff(selected[0]) ? "brand" : "light",
+      });
     } catch (error) {
       Alert.alert(
         "Unable to start conversation",

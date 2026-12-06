@@ -21,6 +21,7 @@ import MessageRow, {
   type MessageRowConversation,
 } from "@/components/chats/MessageRow";
 import { formatChatTime } from "@/utils/formatChatTime";
+import { openChannel, openDirectMessage } from "@/utils/chatNavigation";
 import type { Channel } from "@/types";
 import { getUserProfile, UserProfile } from "@/services/authService";
 import { auth } from "@/firebase";
@@ -55,8 +56,11 @@ function UnreadMessagesIcon({ count }: { count: number }) {
   );
 }
 
+// A channel plus the conversation it opens ("" if the user has no such channel)
+type ChannelWithConversation = Channel & { conversationId: string };
+
 // channel card for "Admins" and "Team"
-function ChannelCard({ channel }: { channel: Channel }) {
+function ChannelCard({ channel, onPress }: { channel: Channel; onPress: () => void }) {
   const time = formatChatTime(channel.updatedAt);
 
   return (
@@ -67,9 +71,7 @@ function ChannelCard({ channel }: { channel: Channel }) {
         `Last message from ${channel.lastSender} at ${time}: ${channel.lastMessage}` +
         (channel.unread > 0 ? `. ${channel.unread} unread` : "")
       }
-      onPress={() => {
-        // TODO: navigate to the chosen channel
-      }}
+      onPress={onPress}
       className="w-full flex-row items-start gap-3.5 rounded-lg bg-[#2E2E2E] p-4 active:opacity-80"
     >
       {/* channel icon */}
@@ -185,7 +187,7 @@ export default function ChatsScreen() {
 
   const [profile, setProfile] = useState<Pick<
     UserProfile,
-    "userId" | "role"
+    "userId" | "role" | "username"
   > | null>(null);
   const [isProfileLoading, setIsProfileLoading] = useState(true);
 
@@ -233,7 +235,7 @@ export default function ChatsScreen() {
 
   const { data: channels = [],
     isLoading: isChannelsLoading,
-    isError: isChannelsError, } = useQuery<Channel[]>({
+    isError: isChannelsError, } = useQuery<ChannelWithConversation[]>({
     queryKey: ["chatChannels", profile?.userId, team?.teamId],
     enabled: profile !== null && team !== undefined,
     queryFn: async () => {
@@ -250,9 +252,17 @@ export default function ChatsScreen() {
         conversationList,
         profile.userId.toString(),
       );
-      return (await convertUserChannelsToChannels(userChannels)).sort(
-        byMostRecent,
-      );
+      // Channel ids are "admins" / "team"; keep the conversation each one opens.
+      return (await convertUserChannelsToChannels(userChannels))
+        .map((channel) => ({
+          ...channel,
+          conversationId:
+            (channel.id === "admins"
+              ? userChannels.adminChannel
+              : userChannels.teamChannel
+            )?.id ?? "",
+        }))
+        .sort(byMostRecent);
     },
   });
 
@@ -389,7 +399,20 @@ export default function ChatsScreen() {
         <FlatList
           data={LOADING ? [] : channels}
           keyExtractor={(c) => c.id}
-          renderItem={({ item }) => <ChannelCard channel={item} />}
+          renderItem={({ item }) => (
+            <ChannelCard
+              channel={item}
+              onPress={() =>
+                openChannel({
+                  conversationId: item.conversationId,
+                  name: item.name.toLowerCase(),
+                  teamId: team?.teamId,
+                  teamName: team?.name,
+                  memberCount: team ? String(team.memberCount) : undefined,
+                })
+              }
+            />
+          )}
           contentContainerClassName="gap-3 p-5"
           ListEmptyComponent={emptyState("No channels yet")}
         />
@@ -397,7 +420,28 @@ export default function ChatsScreen() {
         <FlatList
           data={LOADING ? [] : conversations}
           keyExtractor={(c) => c.id}
-          renderItem={({ item }) => <MessageRow conversation={item} />}
+          renderItem={({ item }) => {
+            // Only the other people: the row and the chat header leave out the current user.
+            const others = item.participants.filter(
+              (name) => name !== profile?.username,
+            );
+            const conversation = {
+              ...item,
+              participants: others.length ? others : item.participants,
+            };
+            return (
+              <MessageRow
+                conversation={conversation}
+                onPress={() =>
+                  openDirectMessage({
+                    conversationId: item.id,
+                    name: conversation.participants.join(", "),
+                    tone: item.isStaff ? "brand" : "light",
+                  })
+                }
+              />
+            );
+          }}
           contentContainerClassName="px-5 pb-5"
           ListEmptyComponent={emptyState("No messages yet")}
           ListHeaderComponent={
