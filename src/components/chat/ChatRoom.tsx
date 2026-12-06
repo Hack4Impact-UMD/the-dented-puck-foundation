@@ -91,7 +91,7 @@ export function ChatRoom({ conversationId, variant, header, placeholder, fallbac
     const own = me.isOwn(message.senderId);
     const info = own ? undefined : senders.get(String(message.senderId));
     const deleted = !!message.deletedAt;
-    const senderName = own ? (me.username ?? 'You') : (info?.username ?? fallbackSenderName ?? 'Team member');
+    const senderName = own ? (me.username ?? 'You') : (info?.name ?? fallbackSenderName ?? 'Team member');
     return renderMessage({
       message,
       isOwn: own,

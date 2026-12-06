@@ -1,5 +1,6 @@
 import type { Ref } from 'react';
 import { Pressable, Text, TextInput, View, type TextInputInstance } from 'react-native';
+import ErrorIcon from '@/assets/icons/error.svg';
 
 export type Meridiem = 'AM' | 'PM';
 
@@ -34,8 +35,8 @@ export function TimeField({ label, accessibilityLabel, value, onChangeValue, mer
           onChangeText={(t) => onChangeValue(formatTime(t))}
           keyboardType="number-pad"
           maxLength={5}
-          placeholder="00:00"
-          placeholderTextColor="#BDBDBD"
+          placeholder="hh:mm"
+          placeholderTextColor="#C9C9C9"
           accessibilityLabel={accessibilityLabel}
           accessibilityHint={error ? `Error: ${error}` : 'Hours and minutes'} // error read by screen reader
           className={`min-h-14 min-w-0 flex-1 rounded-[4px] border-2 bg-surface-field px-4 font-sans text-[18px] text-white ${error ? 'border-danger-dark' : 'border-white'}`}
@@ -64,6 +65,16 @@ export function TimeField({ label, accessibilityLabel, value, onChangeValue, mer
           })}
         </View>
       </View>
+
+      {/* error under the field, hidden from screen readers since the input's hint already reads it */}
+      {!!error && (
+        <View aria-hidden className="flex-row gap-2">
+          <View className="mt-0.5">
+            <ErrorIcon width={22} height={22} />
+          </View>
+          <Text className="flex-1 font-sans text-lg leading-[26px] text-danger-dark">{error}</Text>
+        </View>
+      )}
     </View>
   );
 }

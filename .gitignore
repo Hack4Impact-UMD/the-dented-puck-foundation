@@ -50,3 +50,4 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+firestore_rules_updated

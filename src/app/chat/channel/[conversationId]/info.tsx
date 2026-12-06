@@ -29,9 +29,9 @@ function MemberSection({ title, members, tone }: { title: string; members: Short
         {members.map((member) => (
           <ListRow
             key={member.userId}
-            title={member.username}
+            title={member.name}
             value={roleLabel(member.role)}
-            leading={<Avatar name={member.username} size={40} tone={tone} />}
+            leading={<Avatar name={member.name} size={40} tone={tone} />}
             divider="subtle"
             size="large"
           />

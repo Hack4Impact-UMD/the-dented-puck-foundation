@@ -70,7 +70,7 @@ export function useTeamMembers(teamId: string | undefined) {
       const ids = await getTeamsUserIds(teamId!);
       const settled = await Promise.allSettled(ids.map((id) => getShortUserInfo(id)));
       const members = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
-      const byName = (a: ShortUserInfo, b: ShortUserInfo) => a.username.localeCompare(b.username);
+      const byName = (a: ShortUserInfo, b: ShortUserInfo) => a.name.localeCompare(b.name);
       return {
         staff: members.filter((m) => isStaffRole(m.role)).sort(byName),
         players: members.filter((m) => !isStaffRole(m.role)).sort(byName),
