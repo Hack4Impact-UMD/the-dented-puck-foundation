@@ -16,6 +16,7 @@ export type Channel = {
   updatedAt: number;
   unread: number;
 };
+export type UserReadStamp = Date;
 
 
 
@@ -79,6 +80,10 @@ export interface Conversation {
   type: ConversationType;
   participantIds: string[];
   channelKind?: "admins" | "team";
+  lastMessageAt: Date | null;
+  lastMessageSenderId: string | null;
+  lastMessageText: string | null;
+  createdAt: Date;
   lastMessage?: { id: string; text: string; senderId: string; timeSent: Date; deletedAt?: Date };
 }
 

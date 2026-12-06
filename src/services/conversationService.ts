@@ -5,6 +5,7 @@ import {
   limit,
   orderBy,
   query,
+  serverTimestamp,
   setDoc,
   where,
 } from "firebase/firestore";
@@ -77,6 +78,12 @@ export async function fetchConversationsForUserAndTeam(
         ...(conversation.channelKind === "admins" ||
         conversation.channelKind === "team"
           ? { channelKind: conversation.channelKind }
+          : {}),
+        lastMessageAt: conversation.lastMessageAt?.toDate?.() ?? null,
+        lastMessageSenderId: conversation.lastMessageSenderId ?? null,
+        lastMessageText: conversation.lastMessageText ?? null,
+        ...(conversation.createdAt
+          ? { createdAt: conversation.createdAt.toDate() }
           : {}),
       };
     },
@@ -243,18 +250,27 @@ export async function createConversation(
   }
 
   const conversationId = doc(collection(db, "Conversations")).id;
+  const createdAt = new Date();
 
   const conversation: ConversationWithId = {
     id: conversationId,
     teamId: String(teamId),
     type,
     participantIds: participantIds.map(String),
+    lastMessageAt: null,
+    lastMessageSenderId: null,
+    lastMessageText: null,
+    createdAt,
     ...(channelKind ? { channelKind } : {}),
   };
   await setDoc(doc(db, "Conversations", conversationId), {
     teamId: String(teamId),
     participantIds: participantIds.map(String),
     type,
+    lastMessageAt: null,
+    lastMessageSenderId: null,
+    lastMessageText: null,
+    createdAt: serverTimestamp(),
     ...(channelKind ? { channelKind } : {}),
   });
 
