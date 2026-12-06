@@ -32,7 +32,6 @@ jest.mock("@/services/teamService", () => ({
 type ConversationDocument = {
   id: string;
   data: () => {
-    conversationId: string;
     teamId: string;
     type: "group";
     participantIds: string[];
@@ -54,9 +53,8 @@ function conversationDocument(
   channelKind?: "admins" | "team",
 ): ConversationDocument {
   return {
-    id: `conversation_${id}`,
+    id,
     data: () => ({
-      conversationId: id,
       teamId,
       type: "group",
       participantIds,

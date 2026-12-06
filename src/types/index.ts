@@ -87,7 +87,6 @@ export interface Message {
   type: MessageType;
   text: string;
   senderId: string;
-  recipientId?: string;
   timeSent: Date;
   editedAt?: Date;
   deletedAt?: Date; 

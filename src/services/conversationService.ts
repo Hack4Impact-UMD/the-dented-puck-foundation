@@ -70,10 +70,7 @@ export async function fetchConversationsForUserAndTeam(
     (conversationSnapshot) => {
       const conversation = conversationSnapshot.data();
       return {
-        id: String(
-          conversation.conversationId ??
-            conversationSnapshot.id.replace(/^conversation_/, ""),
-        ),
+        id: conversationSnapshot.id,
         teamId: String(conversation.teamId),
         type: conversation.type,
         participantIds: conversation.participantIds.map(String),
@@ -110,11 +107,11 @@ export async function convertConvListToMessageRowConvList(
   });
   const rows = await Promise.all(
     conversations.map(async (conversation) => {
-      // Messages are nested under the Firestore document, whose ID has a prefix.
+      // Messages are nested under the conversation's Firestore document.
       const messagesRef = collection(
         db,
         "Conversations",
-        `conversation_${conversation.id}`,
+        conversation.id,
         "messages",
       );
       // Fetch each participant's profile and newest message concurrently.
@@ -245,8 +242,7 @@ export async function createConversation(
     );
   }
 
-  const generatedId = doc(collection(db, "Conversations")).id;
-  const conversationId = generatedId;
+  const conversationId = doc(collection(db, "Conversations")).id;
 
   const conversation: ConversationWithId = {
     id: conversationId,
@@ -255,8 +251,7 @@ export async function createConversation(
     participantIds: participantIds.map(String),
     ...(channelKind ? { channelKind } : {}),
   };
-  await setDoc(doc(db, "Conversations", `conversation_${conversationId}`), {
-    conversationId,
+  await setDoc(doc(db, "Conversations", conversationId), {
     teamId: String(teamId),
     participantIds: participantIds.map(String),
     type,
@@ -437,7 +432,7 @@ async function fetchLatestConversationMessage(
       collection(
         db,
         "Conversations",
-        `conversation_${conversationId}`,
+        conversationId,
         "messages",
       ),
       orderBy("timeSent", "desc"),

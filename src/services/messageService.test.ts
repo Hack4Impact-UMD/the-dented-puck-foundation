@@ -33,7 +33,7 @@ function fakeMessageDoc(id: string, text: string) {
 }
 
 const messagesQuery = {
-  collectionPath: 'Conversations/conversation_401/messages',
+  collectionPath: 'Conversations/401/messages',
   constraints: ['orderBy timeSent asc'],
 };
 
@@ -44,12 +44,12 @@ describe('sendMessage', () => {
   });
 
   it('stores the message with its sender, conversation, type and send time', async () => {
-    await sendMessage('conversation_401', 'See you at practice');
+    await sendMessage('401', 'See you at practice');
 
     expect(mockBatch.set).toHaveBeenCalledWith(
-      { id: 'msg_1', path: 'Conversations/conversation_401/messages/msg_1' },
+      { id: 'msg_1', path: 'Conversations/401/messages/msg_1' },
       {
-        conversationId: 'conversation_401',
+        conversationId: '401',
         senderId: 'user_1',
         text: 'See you at practice',
         type: 'text',
@@ -60,11 +60,11 @@ describe('sendMessage', () => {
   });
 
   it('updates the conversation preview in the same batch', async () => {
-    await sendMessage('conversation_401', 'See you at practice');
+    await sendMessage('401', 'See you at practice');
 
     expect(writeBatch).toHaveBeenCalledTimes(1);
     expect(mockBatch.update).toHaveBeenCalledWith(
-      { path: 'Conversations/conversation_401' },
+      { path: 'Conversations/401' },
       {
         lastMessage: {
           id: 'msg_1',
@@ -79,7 +79,7 @@ describe('sendMessage', () => {
   it('rejects without writing when no one is signed in', async () => {
     (auth as { currentUser: { uid: string } | null }).currentUser = null;
 
-    await expect(sendMessage('conversation_401', 'Hi')).rejects.toThrow('You need to be signed in.');
+    await expect(sendMessage('401', 'Hi')).rejects.toThrow('You need to be signed in.');
     expect(mockBatch.commit).not.toHaveBeenCalled();
   });
 });
@@ -91,7 +91,7 @@ describe('getMessages', () => {
     const firstDoc = fakeMessageDoc('msg_1', 'Practice Thursday');
     (getDocs as jest.Mock).mockResolvedValue({ docs: [firstDoc, fakeMessageDoc('msg_2', 'Got it')] });
 
-    await expect(getMessages('conversation_401')).resolves.toEqual([
+    await expect(getMessages('401')).resolves.toEqual([
       { id: 'msg_1', text: 'Practice Thursday', senderId: 'user_1', timeSent: sentAt },
       { id: 'msg_2', text: 'Got it', senderId: 'user_1', timeSent: sentAt },
     ]);
@@ -108,7 +108,7 @@ describe('subscribeToMessages', () => {
     (onSnapshot as jest.Mock).mockReturnValue(unsubscribe);
     const onMessages = jest.fn();
 
-    expect(subscribeToMessages('conversation_401', onMessages, jest.fn())).toBe(unsubscribe);
+    expect(subscribeToMessages('401', onMessages, jest.fn())).toBe(unsubscribe);
     expect(onSnapshot).toHaveBeenCalledWith(messagesQuery, expect.any(Function), expect.any(Function));
 
     const onNext = (onSnapshot as jest.Mock).mock.calls[0][1];
@@ -120,7 +120,7 @@ describe('subscribeToMessages', () => {
 
   it('passes listener errors to onError', () => {
     const onError = jest.fn();
-    subscribeToMessages('conversation_401', jest.fn(), onError);
+    subscribeToMessages('401', jest.fn(), onError);
 
     const error = { code: 'permission-denied' };
     (onSnapshot as jest.Mock).mock.calls[0][2](error);
@@ -128,8 +128,8 @@ describe('subscribeToMessages', () => {
   });
 });
 
-const messageRef = { path: 'Conversations/conversation_401/messages/msg_1' };
-const conversationRef = { path: 'Conversations/conversation_401' };
+const messageRef = { path: 'Conversations/401/messages/msg_1' };
+const conversationRef = { path: 'Conversations/401' };
 
 // the transaction reads the message first, then the conversation
 function storedDocs(senderId: string, lastMessageId: string) {
@@ -150,7 +150,7 @@ describe('editMessage', () => {
 
   it('saves the new text with an edited time and updates the preview of the newest message', async () => {
     storedDocs('user_1', 'msg_1');
-    await editMessage('conversation_401', 'msg_1', 'Practice Friday');
+    await editMessage('401', 'msg_1', 'Practice Friday');
 
     expect(mockTransaction.update).toHaveBeenCalledWith(messageRef, {
       text: 'Practice Friday',
@@ -163,7 +163,7 @@ describe('editMessage', () => {
 
   it('leaves the preview alone when an older message is edited', async () => {
     storedDocs('user_1', 'msg_2');
-    await editMessage('conversation_401', 'msg_1', 'Practice Friday');
+    await editMessage('401', 'msg_1', 'Practice Friday');
 
     expect(mockTransaction.update).toHaveBeenCalledTimes(1);
     expect(mockTransaction.update).toHaveBeenCalledWith(messageRef, expect.anything());
@@ -172,7 +172,7 @@ describe('editMessage', () => {
   it('rejects without writing when the message belongs to someone else', async () => {
     storedDocs('user_2', 'msg_1');
 
-    await expect(editMessage('conversation_401', 'msg_1', 'Practice Friday')).rejects.toThrow(
+    await expect(editMessage('401', 'msg_1', 'Practice Friday')).rejects.toThrow(
       'You can only edit your own messages.',
     );
     expect(mockTransaction.update).not.toHaveBeenCalled();
@@ -184,7 +184,7 @@ describe('deleteMessage', () => {
 
   it('clears the text, sets the deleted time and marks the preview of the newest message', async () => {
     storedDocs('user_1', 'msg_1');
-    await deleteMessage('conversation_401', 'msg_1');
+    await deleteMessage('401', 'msg_1');
 
     expect(mockTransaction.update).toHaveBeenCalledWith(messageRef, {
       text: '',
@@ -198,7 +198,7 @@ describe('deleteMessage', () => {
 
   it('leaves the preview alone when an older message is deleted', async () => {
     storedDocs('user_1', 'msg_2');
-    await deleteMessage('conversation_401', 'msg_1');
+    await deleteMessage('401', 'msg_1');
 
     expect(mockTransaction.update).toHaveBeenCalledTimes(1);
     expect(mockTransaction.update).toHaveBeenCalledWith(messageRef, expect.anything());
@@ -207,7 +207,7 @@ describe('deleteMessage', () => {
   it('rejects without writing when the message belongs to someone else', async () => {
     storedDocs('user_2', 'msg_1');
 
-    await expect(deleteMessage('conversation_401', 'msg_1')).rejects.toThrow(
+    await expect(deleteMessage('401', 'msg_1')).rejects.toThrow(
       'You can only delete your own messages.',
     );
     expect(mockTransaction.update).not.toHaveBeenCalled();
