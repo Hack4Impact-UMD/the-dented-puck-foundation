@@ -2,10 +2,15 @@ import {
   arrayUnion,
   collection,
   doc,
+  getDocs,
   runTransaction,
   serverTimestamp,
+  updateDoc,
 } from 'firebase/firestore';
-import { createNotification } from './notificationService';
+import {
+  createNotification,
+  updateConversationMessageNotification,
+} from './notificationService';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -24,6 +29,7 @@ jest.mock('firebase/firestore', () => ({
   arrayUnion: jest.fn((...values: string[]) => ({ operation: 'arrayUnion', values })),
   runTransaction: jest.fn(),
   serverTimestamp: jest.fn(() => 'server-time'),
+  updateDoc: jest.fn(),
   where: jest.fn(),
 }));
 jest.mock('@/services/eventService', () => ({
@@ -128,5 +134,66 @@ describe('createNotification', () => {
 
     expect(transaction.set).not.toHaveBeenCalled();
     expect(transaction.update).not.toHaveBeenCalled();
+  });
+
+  it('updates only the message fields on an existing conversation notification', async () => {
+    const notificationRef = { id: 'existing-notification' };
+    (getDocs as jest.Mock).mockResolvedValue({
+      docs: [
+        {
+          ref: notificationRef,
+          data: () => ({ userId: 'user-1', type: 'message' }),
+        },
+      ],
+    });
+    const timeSent = new Date('2026-12-06T21:15:00.000Z');
+
+    await updateConversationMessageNotification(
+      'user-1',
+      'conversation-1',
+      'team-1',
+      'sender-1',
+      'Hello team',
+      timeSent,
+    );
+
+    expect(updateDoc).toHaveBeenCalledWith(notificationRef, {
+      title: 'New message received in conversation conversation-1',
+      body: `sender-1 sent the message Hello team to conversation conversation-1 at ${timeSent.toISOString()}`,
+      read: false,
+      updatedAt: 'server-time',
+    });
+    expect(runTransaction).not.toHaveBeenCalled();
+  });
+
+  it('creates a message notification with the conversation fields when none exists', async () => {
+    const transaction = createMockTransaction();
+    (getDocs as jest.Mock).mockResolvedValue({ docs: [] });
+    const timeSent = new Date('2026-12-06T21:15:00.000Z');
+
+    await updateConversationMessageNotification(
+      'user-1',
+      'conversation-1',
+      'team-1',
+      'sender-1',
+      'Hello team',
+      timeSent,
+    );
+
+    expect(transaction.set).toHaveBeenCalledWith(
+      { id: 'generated-notification-id' },
+      expect.objectContaining({
+        userId: 'user-1',
+        type: 'message',
+        title: 'New message received in conversation conversation-1',
+        body: `sender-1 sent the message Hello team to conversation conversation-1 at ${timeSent.toISOString()}`,
+        relatedId: 'conversation-1',
+        teamId: 'team-1',
+        unreadCount: 1,
+        read: false,
+        updatedAt: 'server-time',
+      }),
+    );
+    expect(updateDoc).not.toHaveBeenCalled();
   });
 });

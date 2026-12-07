@@ -12,6 +12,7 @@ import {
 } from "firebase/firestore";
 import { auth, db } from "@/firebase";
 import type { MessageRowConversation } from "@/components/chats/MessageRow";
+import { createNotification } from "@/services/notificationService";
 import {
   firestoreIdVariants,
   getShortUserInfo,
@@ -287,6 +288,20 @@ export async function createConversation(
     );
   }
   await batch.commit();
+
+  await Promise.all(
+    teamMemberIds.map((userId) =>
+      createNotification(
+        userId,
+        "message",
+        "A new conversation has been created!",
+        `Conversation ${conversationId} has just been created for you. Feel free to chat with teammates and get to know everyone!`,
+        conversationId,
+        String(teamId),
+        1,
+      ),
+    ),
+  );
 
   console.info("[conversationService] Conversation created.", {
     conversationId,

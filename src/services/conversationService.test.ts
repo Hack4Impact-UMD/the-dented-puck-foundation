@@ -22,10 +22,14 @@ import {
   getUnreadMessageCountsForConversations,
   markConversationRead,
 } from "./conversationService";
+import { createNotification } from "@/services/notificationService";
 
 jest.mock("@/firebase", () => ({
   db: {},
   auth: { currentUser: { uid: "staff-1" } },
+}));
+jest.mock("@/services/notificationService", () => ({
+  createNotification: jest.fn(),
 }));
 jest.mock("firebase/firestore", () => ({
   collection: jest.fn(() => ({})),
@@ -262,6 +266,27 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
     expect(
       conversationStateDocuments.map((document) => document.data().lastReadAt),
     ).toEqual([new Date(0), new Date(0)]);
+    expect(createNotification).toHaveBeenCalledTimes(2);
+    expect(createNotification).toHaveBeenNthCalledWith(
+      1,
+      staffId,
+      "message",
+      "A new conversation has been created!",
+      `Conversation ${conversation.id} has just been created for you. Feel free to chat with teammates and get to know everyone!`,
+      conversation.id,
+      teamId,
+      1,
+    );
+    expect(createNotification).toHaveBeenNthCalledWith(
+      2,
+      playerId,
+      "message",
+      "A new conversation has been created!",
+      `Conversation ${conversation.id} has just been created for you. Feel free to chat with teammates and get to know everyone!`,
+      conversation.id,
+      teamId,
+      1,
+    );
   });
 });
 

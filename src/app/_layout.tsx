@@ -14,6 +14,8 @@ import {
   getUnreadMessageCount,
   markConversationRead,
 } from "@/services/conversationService";
+import { createNotification } from "@/services/notificationService";
+import type { NotificationType } from "@/types";
 import "../../global.css";
 
 if (__DEV__) {
@@ -31,6 +33,24 @@ if (__DEV__) {
       getUnreadMessageCount(conversationId),
     testMarkConversationRead: (conversationId: string) =>
       markConversationRead(conversationId),
+    testCreateNotification: (
+      userId: string,
+      type: NotificationType,
+      title: string,
+      body: string,
+      relatedId?: string,
+      teamId?: string,
+      unreadCount?: number,
+    ) =>
+      createNotification(
+        userId,
+        type,
+        title,
+        body,
+        relatedId,
+        teamId,
+        unreadCount,
+      ),
   });
 }
 

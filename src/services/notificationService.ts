@@ -8,6 +8,7 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { auth, db } from '@/firebase';
@@ -139,6 +140,48 @@ export async function createNotification(
   });
 
   return notificationRef.id;
+}
+
+export async function updateConversationMessageNotification(
+  userId: string,
+  conversationId: string,
+  teamId: string,
+  senderId: string,
+  text: string,
+  timeSent: Date,
+): Promise<void> {
+  const title = `New message received in conversation ${conversationId}`;
+  const body = `${senderId} sent the message ${text} to conversation ${conversationId} at ${timeSent.toISOString()}`;
+  const notifications = await getDocs(
+    query(
+      collection(db, 'Notifications'),
+      where('relatedId', '==', conversationId),
+    ),
+  );
+  const existingNotification = notifications.docs.find((notification) => {
+    const data = notification.data();
+    return data.userId === userId && data.type === 'message';
+  });
+
+  if (!existingNotification) {
+    await createNotification(
+      userId,
+      'message',
+      title,
+      body,
+      conversationId,
+      teamId,
+      1,
+    );
+    return;
+  }
+
+  await updateDoc(existingNotification.ref, {
+    title,
+    body,
+    read: false,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function getNotifications(): Promise<EventNotification[]> {

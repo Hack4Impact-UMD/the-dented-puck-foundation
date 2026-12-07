@@ -1,11 +1,18 @@
 import { FirebaseError } from 'firebase/app';
 import { getDoc, getDocs, onSnapshot, runTransaction } from 'firebase/firestore';
 import { auth } from '@/firebase';
-import { isUserInTeam } from '@/services/teamService';
+import { getTeamsUserIds, isUserInTeam } from '@/services/teamService';
+import { updateConversationMessageNotification } from '@/services/notificationService';
 import { deleteMessage, editMessage, getMessageError, getMessages, sendMessage, subscribeToMessages } from './messageService';
 
 jest.mock('@/firebase', () => ({ db: {}, auth: { currentUser: { uid: 'user_1' } } }));
-jest.mock('@/services/teamService', () => ({ isUserInTeam: jest.fn() }));
+jest.mock('@/services/teamService', () => ({
+  getTeamsUserIds: jest.fn(),
+  isUserInTeam: jest.fn(),
+}));
+jest.mock('@/services/notificationService', () => ({
+  updateConversationMessageNotification: jest.fn(),
+}));
 
 const mockTransaction = {
   get: jest.fn(),
@@ -48,11 +55,18 @@ describe('sendMessage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (auth as { currentUser: { uid: string } | null }).currentUser = { uid: 'user_1' };
-    (getDoc as jest.Mock).mockResolvedValue({
+    (getDoc as jest.Mock).mockReset();
+    (getDoc as jest.Mock)
+      .mockResolvedValueOnce({
+        exists: () => true,
+        data: () => ({ teamId: 'team_1' }),
+      })
+      .mockResolvedValue({
       exists: () => true,
-      data: () => ({ teamId: 'team_1' }),
+      data: () => ({ timeSent: { toDate: () => sentAt } }),
     });
     (isUserInTeam as jest.Mock).mockResolvedValue(true);
+    (getTeamsUserIds as jest.Mock).mockResolvedValue(['user_1', 'user_2']);
   });
 
   it('stores the message with its sender, conversation, type and send time', async () => {
@@ -83,6 +97,30 @@ describe('sendMessage', () => {
         lastMessageSenderId: 'user_1',
         lastMessageText: 'See you at practice',
       },
+    );
+  });
+
+  it('updates a conversation notification for each active team member after sending', async () => {
+    await sendMessage('401', 'See you at practice');
+
+    expect(getTeamsUserIds).toHaveBeenCalledWith('team_1');
+    expect(updateConversationMessageNotification).toHaveBeenNthCalledWith(
+      1,
+      'user_1',
+      '401',
+      'team_1',
+      'user_1',
+      'See you at practice',
+      sentAt,
+    );
+    expect(updateConversationMessageNotification).toHaveBeenNthCalledWith(
+      2,
+      'user_2',
+      '401',
+      'team_1',
+      'user_1',
+      'See you at practice',
+      sentAt,
     );
   });
 

@@ -17,7 +17,8 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db } from '@/firebase';
-import { isUserInTeam } from '@/services/teamService';
+import { updateConversationMessageNotification } from '@/services/notificationService';
+import { getTeamsUserIds, isUserInTeam } from '@/services/teamService';
 import { MessageWithId } from '@/types';
 
 function currentUserId() {
@@ -154,6 +155,29 @@ export async function sendMessage(conversationId: string, text: string): Promise
       lastMessageText: text,
     });
   });
+
+  const savedMessage = await getDoc(messageRef);
+  if (!savedMessage.exists()) {
+    throw new Error(`Message ${messageRef.id} was not saved.`);
+  }
+  const timeSent = savedMessage.data().timeSent?.toDate?.();
+  if (!(timeSent instanceof Date)) {
+    throw new Error(`Message ${messageRef.id} has no valid timeSent.`);
+  }
+
+  const teamMemberIds = await getTeamsUserIds(teamId);
+  await Promise.all(
+    teamMemberIds.map((userId) =>
+      updateConversationMessageNotification(
+        userId,
+        conversationId,
+        teamId,
+        senderId,
+        text,
+        timeSent,
+      ),
+    ),
+  );
 }
 
 // Edits the current user's own message and updates its latest-message text when applicable.
