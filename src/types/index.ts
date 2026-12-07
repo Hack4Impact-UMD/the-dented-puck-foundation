@@ -168,3 +168,4 @@ export interface InvitationWithId extends Invitation {
 
 export interface NotificationWithId extends Notification {
   id: string;
+}
