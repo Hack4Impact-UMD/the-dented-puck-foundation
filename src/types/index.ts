@@ -2,6 +2,7 @@ export type Role = "global-admin" | "super-admin" | "team-staff" | "player" | "c
 export type Status = "inactive" | "active" | "suspended" | "pending";
 export type ConversationType = "group" | "dm";
 export type MessageType = "text";
+export type NotificationType = "message" | "invitation" | "event" | "rsvp" | "team-update" | "system";
 export type UserChannels = {
   adminChannel: ConversationWithId | null;
   teamChannel: ConversationWithId | null;
@@ -117,6 +118,20 @@ export interface Invitation {
   teamName: string;
 }
 
+export interface Notification {
+  userId: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  relatedId?: string;
+  teamId?: string;
+  unreadCount?: number;
+  read: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+  readAt?: Date;
+}
+
 // FRONTEND MODELS WITH FIRESTORE IDs
 
 export interface UserWithId extends User {
@@ -150,3 +165,6 @@ export interface RSVPWithId {
 export interface InvitationWithId extends Invitation {
   id: string;
 }
+
+export interface NotificationWithId extends Notification {
+  id: string;
