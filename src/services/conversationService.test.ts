@@ -11,11 +11,15 @@ import {
 import { auth } from "@/firebase";
 import {
   getShortUserInfo,
+  isUserInTeam,
   getTeamsUserIds,
   isUserStaff,
 } from "@/services/teamService";
 import {
+  addUserToGroupConversation,
+  addUserToTeamGroupChats,
   createConversation,
+  DuplicateConversationError,
   fetchOrCreateTeamChannelsForUser,
   getUnreadMessageCount,
   getUnreadMessageCountForTeam,
@@ -47,6 +51,7 @@ jest.mock("@/services/teamService", () => ({
   firestoreIdVariants: jest.fn((id: string) => [id]),
   getShortUserInfo: jest.fn(),
   getTeamsUserIds: jest.fn(),
+  isUserInTeam: jest.fn(),
   isUserStaff: jest.fn(
     (user: { role: string } | string) =>
       typeof user === "string"
@@ -110,8 +115,91 @@ function conversationDocument(
   };
 }
 
+describe("adding a user to a group conversation", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockTransaction.get.mockReset();
+    mockTransaction.update.mockReset();
+    (doc as jest.Mock).mockImplementation((...args: unknown[]) => ({
+      id: String(args[args.length - 1]),
+      path: args.slice(1).map(String).join("/"),
+    }));
+    (getDocs as jest.Mock).mockImplementation(async () => ({
+      docs: conversationDocuments,
+      size: conversationDocuments.length,
+    }));
+    (isUserInTeam as jest.Mock).mockResolvedValue(true);
+    (runTransaction as jest.Mock).mockImplementation(
+      async (_db, callback) => callback(mockTransaction),
+    );
+  });
+
+  it("adds an active team member once", async () => {
+    mockTransaction.get.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        teamId,
+        type: "group",
+        participantIds: [playerId],
+      }),
+    });
+
+    await addUserToGroupConversation(staffId, "group-1");
+
+    expect(isUserInTeam).toHaveBeenCalledWith(
+      staffId,
+      teamId,
+      mockTransaction,
+    );
+    expect(mockTransaction.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "group-1" }),
+      { participantIds: [playerId, staffId] },
+    );
+  });
+
+  it("rejects users who are not active members of the team", async () => {
+    (isUserInTeam as jest.Mock).mockResolvedValue(false);
+    mockTransaction.get.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        teamId,
+        type: "group",
+        participantIds: [playerId],
+      }),
+    });
+
+    await expect(
+      addUserToGroupConversation(staffId, "group-1"),
+    ).rejects.toThrow("not an active member of the conversation's team");
+    expect(mockTransaction.update).not.toHaveBeenCalled();
+  });
+
+  it("adds a joining staff member to the team group and every admin group", async () => {
+    conversationDocuments = [
+      conversationDocument("team-channel", [playerId], "team"),
+      conversationDocument("admins-1", [playerId], "admins"),
+      conversationDocument("admins-2", [playerId], "admins"),
+    ];
+    mockTransaction.get.mockImplementation(async (reference: BatchReference) => {
+      const conversation = conversationDocuments.find(
+        (document) => document.id === reference.id,
+      );
+      return {
+        exists: () => conversation !== undefined,
+        data: () => conversation?.data(),
+      };
+    });
+
+    await addUserToTeamGroupChats(staffId, teamId);
+
+    expect(mockTransaction.update.mock.calls.map(([reference]) => reference.id))
+      .toEqual(["team-channel", "admins-1", "admins-2"]);
+  });
+});
+
 describe("fetchOrCreateTeamChannelsForUser", () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     conversationDocuments = [];
     conversationStateDocuments = [];
     generatedId = 0;
@@ -248,6 +336,24 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
     expect(isUserStaff).toHaveBeenCalled();
   });
 
+  it("creates an Admin channel containing only the user when the team has no staff", async () => {
+    conversationDocuments = [
+      conversationDocument("existing-team", memberIds, "team"),
+    ];
+    (getShortUserInfo as jest.Mock).mockImplementation(
+      async (userId: string) => ({
+        userId,
+        name: userId,
+        role: "player",
+      }),
+    );
+
+    const channels = await fetchOrCreateTeamChannelsForUser(playerId, teamId);
+
+    expect(channels.adminChannel?.participantIds).toEqual([playerId]);
+    expect(conversationDocuments[1].data().channelKind).toBe("admins");
+  });
+
   it("creates read-state documents for all participants in a DM", async () => {
     const conversation = await createConversation(
       teamId,
@@ -287,6 +393,27 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
       teamId,
       1,
     );
+  });
+
+  it("rejects a DM when the same participants already have a conversation in any order", async () => {
+    conversationDocuments = [
+      {
+        id: "existing-dm",
+        data: () => ({
+          teamId,
+          type: "dm",
+          participantIds: [playerId, staffId],
+          createdAt: new Date(0),
+        }),
+      },
+    ];
+
+    await expect(
+      createConversation(teamId, [staffId, playerId], "dm"),
+    ).rejects.toBeInstanceOf(DuplicateConversationError);
+
+    expect(writeBatch).not.toHaveBeenCalled();
+    expect(createNotification).not.toHaveBeenCalled();
   });
 });
 

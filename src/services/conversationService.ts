@@ -16,6 +16,7 @@ import { createNotification } from "@/services/notificationService";
 import {
   firestoreIdVariants,
   getShortUserInfo,
+  isUserInTeam,
   getTeamsUserIds,
   isUserStaff,
 } from "@/services/teamService";
@@ -27,6 +28,15 @@ import type {
   UserChannels,
   UserReadStamp,
 } from "@/types";
+
+export class DuplicateConversationError extends Error {
+  constructor() {
+    super(
+      "A conversation with this set of people already exists, please find it in your messages list.",
+    );
+    this.name = "DuplicateConversationError";
+  }
+}
 
 // Fetch the user's conversations of a given type for a team.
 export async function fetchConversationsForUserAndTeam(
@@ -255,6 +265,13 @@ export async function createConversation(
     );
   }
 
+  if (
+    type === "dm" &&
+    (await hasExistingDirectConversation(teamId, participantIds))
+  ) {
+    throw new DuplicateConversationError();
+  }
+
   const conversationId = doc(collection(db, "Conversations")).id;
   const createdAt = new Date();
 
@@ -311,6 +328,85 @@ export async function createConversation(
     participantCount: conversation.participantIds.length,
   });
   return conversation;
+}
+
+// Add an active team member to an existing group conversation.
+export async function addUserToGroupConversation(
+  userId: string,
+  conversationId: string,
+): Promise<void> {
+  const conversationRef = doc(db, "Conversations", conversationId);
+
+  await runTransaction(db, async (transaction) => {
+    const conversationSnapshot = await transaction.get(conversationRef);
+    if (!conversationSnapshot.exists()) {
+      throw new Error(`Conversation ${conversationId} does not exist.`);
+    }
+
+    const conversation = conversationSnapshot.data();
+    if (conversation.type !== "group") {
+      throw new Error(`Conversation ${conversationId} is not a group chat.`);
+    }
+
+    const teamId = String(conversation.teamId ?? "");
+    if (!teamId || !(await isUserInTeam(userId, teamId, transaction))) {
+      throw new Error(
+        `User ${userId} is not an active member of the conversation's team.`,
+      );
+    }
+
+    if (!Array.isArray(conversation.participantIds)) {
+      throw new Error(
+        `Conversation ${conversationId} has invalid participantIds.`,
+      );
+    }
+
+    const participantIds = conversation.participantIds.map(String);
+    if (!participantIds.includes(userId)) {
+      transaction.update(conversationRef, {
+        participantIds: [...participantIds, userId],
+      });
+    }
+  });
+}
+
+// Add a joining staff member to the team's group channel and every admin channel.
+export async function addUserToTeamGroupChats(
+  userId: string,
+  teamId: string,
+): Promise<void> {
+  const snapshots = await Promise.all(
+    firestoreIdVariants(teamId).map((firestoreTeamId) =>
+      getDocs(
+        query(
+          collection(db, "Conversations"),
+          where("teamId", "==", firestoreTeamId),
+          where("type", "==", "group"),
+        ),
+      ),
+    ),
+  );
+  const conversationsById = new Map(
+    snapshots.flatMap((snapshot) =>
+      snapshot.docs.map((conversation) => [conversation.id, conversation]),
+    ),
+  );
+  const conversations = [...conversationsById.values()];
+  const teamChannel = conversations.find(
+    (conversation) => conversation.data().channelKind === "team",
+  );
+  const adminChannels = conversations.filter(
+    (conversation) => conversation.data().channelKind === "admins",
+  );
+
+  if (teamChannel) {
+    await addUserToGroupConversation(userId, teamChannel.id);
+  }
+  await Promise.all(
+    adminChannels.map((channel) =>
+      addUserToGroupConversation(userId, channel.id),
+    ),
+  );
 }
 
 function timestampToDate(value: unknown): Date | null {
@@ -476,13 +572,48 @@ function sameParticipantSet(
   participantIds: string[],
   expectedParticipantIds: string[],
 ): boolean {
-  const participants = new Set(participantIds);
+  const participants = new Set(participantIds.map(String));
+  const expectedParticipants = new Set(expectedParticipantIds.map(String));
   return (
-    participants.size === expectedParticipantIds.length &&
-    expectedParticipantIds.every((participantId) =>
+    participants.size === expectedParticipants.size &&
+    [...expectedParticipants].every((participantId) =>
       participants.has(participantId),
     )
   );
+}
+
+async function hasExistingDirectConversation(
+  teamId: string,
+  participantIds: string[],
+): Promise<boolean> {
+  const expectedParticipantIds = [...new Set(participantIds.map(String))];
+  if (expectedParticipantIds.length === 0) return false;
+
+  const snapshots = await Promise.all(
+    firestoreIdVariants(teamId).map((firestoreTeamId) =>
+      getDocs(
+        query(
+          collection(db, "Conversations"),
+          where("teamId", "==", firestoreTeamId),
+          where("type", "==", "dm"),
+          where("participantIds", "array-contains", expectedParticipantIds[0]),
+        ),
+      ),
+    ),
+  );
+  const conversationsById = new Map(
+    snapshots.flatMap((snapshot) =>
+      snapshot.docs.map((conversation) => [conversation.id, conversation]),
+    ),
+  );
+
+  return [...conversationsById.values()].some((conversation) => {
+    const existingParticipantIds = conversation.data().participantIds;
+    return (
+      Array.isArray(existingParticipantIds) &&
+      sameParticipantSet(existingParticipantIds, expectedParticipantIds)
+    );
+  });
 }
 
 // Separate team and staff channels by their intended membership.

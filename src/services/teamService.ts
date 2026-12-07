@@ -319,12 +319,14 @@ export async function addUserToTeam(
   userId: string,
   teamId: string,
   status: Status = "active",
+  invitationId?: string,
 ): Promise<UserToTeamWithId> {
   const userToTeamRef = doc(db, "UserToTeam", `${userId}_${teamId}`);
   const entry: UserToTeam = {
     userId,
     teamId,
     status,
+    ...(invitationId ? { invitationId } : {}),
   };
   await setDoc(userToTeamRef, entry);
   return { id: userToTeamRef.id, ...entry };
