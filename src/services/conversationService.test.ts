@@ -483,7 +483,12 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
     expect(conversationDocuments[1].data().channelKind).toBe("admins");
   });
 
-  it("creates read-state documents for all participants in a DM", async () => {
+  it("creates read states and notifications only for DM participants", async () => {
+    (getTeamsUserIds as jest.Mock).mockResolvedValue([
+      ...memberIds,
+      "team-member-not-in-chat",
+    ]);
+
     const conversation = await createConversation(
       teamId,
       memberIds,

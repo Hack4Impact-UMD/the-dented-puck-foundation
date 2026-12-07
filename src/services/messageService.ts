@@ -18,7 +18,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '@/firebase';
 import { updateConversationMessageNotification } from '@/services/notificationService';
-import { getTeamsUserIds, isUserInTeam } from '@/services/teamService';
+import { isUserInTeam } from '@/services/teamService';
 import { MessageWithId } from '@/types';
 
 function currentUserId() {
@@ -147,7 +147,9 @@ export async function sendMessage(conversationId: string, text: string): Promise
     throw new Error(`Conversation ${conversationId} does not exist.`);
   }
 
-  const conversationTeamId = conversationSnapshot.data().teamId;
+  const conversationData = conversationSnapshot.data();
+  const conversationTeamId = conversationData.teamId;
+  const conversationParticipantIds = conversationData.participantIds;
   if (
     (typeof conversationTeamId !== 'string' &&
       typeof conversationTeamId !== 'number') ||
@@ -155,6 +157,27 @@ export async function sendMessage(conversationId: string, text: string): Promise
   ) {
     throw new Error(`Conversation ${conversationId} does not have a valid teamId.`);
   }
+  if (!Array.isArray(conversationParticipantIds) || conversationParticipantIds.length === 0) {
+    throw new Error(
+      `Conversation ${conversationId} does not have valid participantIds.`,
+    );
+  }
+  const participantIds = [
+    ...new Set(
+      conversationParticipantIds.map((participantId: unknown) => {
+        if (
+          (typeof participantId !== 'string' &&
+            typeof participantId !== 'number') ||
+          String(participantId).trim() === ''
+        ) {
+          throw new Error(
+            `Conversation ${conversationId} does not have valid participantIds.`,
+          );
+        }
+        return String(participantId);
+      }),
+    ),
+  ];
 
   const teamId = String(conversationTeamId);
   const isMember = await isUserInTeam(senderId, teamId);
@@ -189,9 +212,8 @@ export async function sendMessage(conversationId: string, text: string): Promise
     throw new Error(`Message ${messageRef.id} has no valid timeSent.`);
   }
 
-  const teamMemberIds = await getTeamsUserIds(teamId);
   await Promise.all(
-    teamMemberIds.map((userId) =>
+    participantIds.map((userId) =>
       updateConversationMessageNotification(
         userId,
         conversationId,

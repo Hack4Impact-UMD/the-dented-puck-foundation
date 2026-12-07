@@ -374,8 +374,9 @@ export async function createConversation(
   }
   await batch.commit();
 
+  const notificationRecipientIds = [...new Set(conversation.participantIds)];
   await Promise.all(
-    teamMemberIds.map((userId) =>
+    notificationRecipientIds.map((userId) =>
       createNotification(
         userId,
         "message",

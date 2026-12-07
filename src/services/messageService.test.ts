@@ -67,14 +67,21 @@ describe('sendMessage', () => {
     (getDoc as jest.Mock)
       .mockResolvedValueOnce({
         exists: () => true,
-        data: () => ({ teamId: 'team_1' }),
+        data: () => ({
+          teamId: 'team_1',
+          participantIds: ['user_1', 'user_2'],
+        }),
       })
       .mockResolvedValue({
       exists: () => true,
       data: () => ({ timeSent: { toDate: () => sentAt } }),
     });
     (isUserInTeam as jest.Mock).mockResolvedValue(true);
-    (getTeamsUserIds as jest.Mock).mockResolvedValue(['user_1', 'user_2']);
+    (getTeamsUserIds as jest.Mock).mockResolvedValue([
+      'user_1',
+      'user_2',
+      'team_nonparticipant',
+    ]);
   });
 
   it('stores the message with its sender, conversation, type and send time', async () => {
@@ -108,10 +115,11 @@ describe('sendMessage', () => {
     );
   });
 
-  it('updates a conversation notification for each active team member after sending', async () => {
+  it('updates notifications only for conversation participants after sending', async () => {
     await sendMessage('401', 'See you at practice');
 
-    expect(getTeamsUserIds).toHaveBeenCalledWith('team_1');
+    expect(getTeamsUserIds).not.toHaveBeenCalled();
+    expect(updateConversationMessageNotification).toHaveBeenCalledTimes(2);
     expect(updateConversationMessageNotification).toHaveBeenNthCalledWith(
       1,
       'user_1',
@@ -129,6 +137,15 @@ describe('sendMessage', () => {
       'user_1',
       'See you at practice',
       sentAt,
+    );
+    expect(updateConversationMessageNotification).not.toHaveBeenCalledWith(
+     'team_nonparticipant',
+     expect.anything(),
+     expect.anything(),
+     expect.anything(),
+     expect.anything(),
+     expect.anything(),
+     expect.anything(),
     );
   });
 
