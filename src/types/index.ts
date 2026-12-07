@@ -129,7 +129,7 @@ export interface Notification {
   read: boolean;
   createdAt: Date;
   updatedAt: Date;
-  readAt?: Date;
+  readAt: Date | null;
 }
 
 // FRONTEND MODELS WITH FIRESTORE IDs

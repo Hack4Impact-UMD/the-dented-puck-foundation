@@ -1,8 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { collection, collectionGroup, getDocs, query, where } from 'firebase/firestore';
+import {
+  collection,
+  collectionGroup,
+  doc,
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
 import { auth, db } from '@/firebase';
 import { getEvent, getEventsForTeamIds, getTeamByTeamId } from '@/services/eventService';
-import { EventWithId } from '@/types';
+import { EventWithId, NotificationType } from '@/types';
 
 // A list item is an event. read is true once the user has opened it.
 export type EventNotification = EventWithId & {
@@ -88,6 +97,36 @@ async function withTeamNames(
 // so one account never sees another account's cached notifications.
 export function notificationsKey() {
   return ['notifications', auth.currentUser?.uid ?? 'signed-out'];
+}
+
+export async function createNotification(
+  userId: string,
+  type: NotificationType,
+  title: string,
+  body: string,
+  relatedId?: string,
+  teamId?: string,
+  unreadCount?: number,
+): Promise<string> {
+  const notificationRef = doc(collection(db, 'Notifications'));
+  const now = serverTimestamp();
+
+  await setDoc(notificationRef, {
+    notificationId: notificationRef.id,
+    userId,
+    type,
+    title,
+    body,
+    ...(relatedId !== undefined ? { relatedId } : {}),
+    ...(teamId !== undefined ? { teamId } : {}),
+    ...(unreadCount !== undefined ? { unreadCount } : {}),
+    read: false,
+    createdAt: now,
+    updatedAt: now,
+    readAt: null,
+  });
+
+  return notificationRef.id;
 }
 
 export async function getNotifications(): Promise<EventNotification[]> {
