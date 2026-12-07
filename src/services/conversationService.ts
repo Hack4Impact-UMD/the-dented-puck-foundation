@@ -5,11 +5,12 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
-  setDoc,
+  writeBatch,
   where,
 } from "firebase/firestore";
-import { db } from "@/firebase";
+import { auth, db } from "@/firebase";
 import type { MessageRowConversation } from "@/components/chats/MessageRow";
 import {
   firestoreIdVariants,
@@ -23,6 +24,7 @@ import type {
   ConversationWithId,
   MessageWithId,
   UserChannels,
+  UserReadStamp,
 } from "@/types";
 
 // Fetch the user's conversations of a given type for a team.
@@ -70,6 +72,12 @@ export async function fetchConversationsForUserAndTeam(
   const conversations = [...documentsById.values()].map(
     (conversationSnapshot) => {
       const conversation = conversationSnapshot.data();
+      const createdAt = timestampToDate(conversation.createdAt);
+      if (!createdAt) {
+        throw new Error(
+          `Conversation ${conversationSnapshot.id} has no valid createdAt.`,
+        );
+      }
       return {
         id: conversationSnapshot.id,
         teamId: String(conversation.teamId),
@@ -82,9 +90,7 @@ export async function fetchConversationsForUserAndTeam(
         lastMessageAt: conversation.lastMessageAt?.toDate?.() ?? null,
         lastMessageSenderId: conversation.lastMessageSenderId ?? null,
         lastMessageText: conversation.lastMessageText ?? null,
-        ...(conversation.createdAt
-          ? { createdAt: conversation.createdAt.toDate() }
-          : {}),
+        createdAt,
       };
     },
   );
@@ -263,7 +269,8 @@ export async function createConversation(
     createdAt,
     ...(channelKind ? { channelKind } : {}),
   };
-  await setDoc(doc(db, "Conversations", conversationId), {
+  const batch = writeBatch(db);
+  batch.set(doc(db, "Conversations", conversationId), {
     teamId: String(teamId),
     participantIds: participantIds.map(String),
     type,
@@ -273,6 +280,14 @@ export async function createConversation(
     createdAt: serverTimestamp(),
     ...(channelKind ? { channelKind } : {}),
   });
+  const initialLastReadAt: UserReadStamp = new Date(0);
+  for (const participantId of new Set(participantIds.map(String))) {
+    batch.set(
+      doc(db, "Users", participantId, "ConversationStates", conversationId),
+      { lastReadAt: initialLastReadAt },
+    );
+  }
+  await batch.commit();
 
   console.info("[conversationService] Conversation created.", {
     conversationId,
@@ -282,6 +297,129 @@ export async function createConversation(
     participantCount: conversation.participantIds.length,
   });
   return conversation;
+}
+
+function timestampToDate(value: unknown): Date | null {
+  if (value instanceof Date) return value;
+  if (value === null || typeof value !== "object" || !("toDate" in value)) {
+    return null;
+  }
+  const toDate = value.toDate;
+  if (typeof toDate !== "function") return null;
+  const date = toDate.call(value);
+  return date instanceof Date ? date : null;
+}
+
+export async function markConversationRead(
+  conversationId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("You need to be signed in.");
+
+  const userId = user.uid;
+  const conversationRef = doc(db, "Conversations", conversationId);
+  const stateRef = doc(
+    db,
+    "Users",
+    userId,
+    "ConversationStates",
+    conversationId,
+  );
+
+  await runTransaction(db, async (transaction) => {
+    const conversationSnapshot = await transaction.get(conversationRef);
+    if (!conversationSnapshot.exists()) {
+      throw new Error(`Conversation ${conversationId} does not exist.`);
+    }
+
+    const participantIds = conversationSnapshot.data().participantIds;
+    if (
+      !Array.isArray(participantIds) ||
+      !participantIds.map(String).includes(userId)
+    ) {
+      throw new Error(
+        `User ${userId} is not a participant in conversation ${conversationId}.`,
+      );
+    }
+
+    const stateSnapshot = await transaction.get(stateRef);
+    if (!stateSnapshot.exists()) {
+      transaction.set(stateRef, { lastReadAt: serverTimestamp() });
+      return;
+    }
+
+    transaction.update(stateRef, { lastReadAt: serverTimestamp() });
+  });
+}
+
+// Count messages newer than the signed-in user's read timestamp.
+export async function getUnreadMessageCount(
+  conversationId: string,
+): Promise<number> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("You need to be signed in.");
+
+  const userId = user.uid;
+  const conversationRef = doc(db, "Conversations", conversationId);
+  const stateRef = doc(
+    db,
+    "Users",
+    userId,
+    "ConversationStates",
+    conversationId,
+  );
+
+  return runTransaction(db, async (transaction) => {
+    const [conversationSnapshot, stateSnapshot] = await Promise.all([
+      transaction.get(conversationRef),
+      transaction.get(stateRef),
+    ]);
+    if (!conversationSnapshot.exists()) {
+      throw new Error(`Conversation ${conversationId} does not exist.`);
+    }
+
+    const participantIds = conversationSnapshot.data().participantIds;
+    if (
+      !Array.isArray(participantIds) ||
+      !participantIds.map(String).includes(userId)
+    ) {
+      throw new Error(
+        `User ${userId} is not a participant in conversation ${conversationId}.`,
+      );
+    }
+
+    const lastReadAtValue = stateSnapshot.exists()
+      ? timestampToDate(stateSnapshot.data().lastReadAt)
+      : new Date(0);
+    if (!lastReadAtValue) {
+      throw new Error(
+        `Conversation state for user ${userId} and conversation ${conversationId} has no valid lastReadAt.`,
+      );
+    }
+    const lastReadAt: UserReadStamp = lastReadAtValue;
+
+    const messageDocuments = await getDocs(
+      collection(db, "Conversations", conversationId, "messages"),
+    );
+    const messages = await Promise.all(
+      messageDocuments.docs.map((message) => transaction.get(message.ref)),
+    );
+
+    return messages.reduce((unreadCount, message) => {
+      if (!message.exists()) return unreadCount;
+
+      const timeSent = timestampToDate(message.data().timeSent);
+      if (!timeSent) {
+        throw new Error(
+          `Message ${message.id} in conversation ${conversationId} has no valid timeSent.`,
+        );
+      }
+
+      return timeSent.getTime() > lastReadAt.getTime()
+        ? unreadCount + 1
+        : unreadCount;
+    }, 0);
+  });
 }
 
 function sameParticipantSet(

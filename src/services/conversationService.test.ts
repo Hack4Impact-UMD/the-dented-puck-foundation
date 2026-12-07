@@ -1,12 +1,27 @@
-import { doc, getDocs, setDoc } from "firebase/firestore";
+import {
+  doc,
+  getDocs,
+  runTransaction,
+  serverTimestamp,
+  writeBatch,
+} from "firebase/firestore";
+import { auth } from "@/firebase";
 import {
   getShortUserInfo,
   getTeamsUserIds,
   isUserStaff,
 } from "@/services/teamService";
-import { fetchOrCreateTeamChannelsForUser } from "./conversationService";
+import {
+  createConversation,
+  fetchOrCreateTeamChannelsForUser,
+  getUnreadMessageCount,
+  markConversationRead,
+} from "./conversationService";
 
-jest.mock("@/firebase", () => ({ db: {} }));
+jest.mock("@/firebase", () => ({
+  db: {},
+  auth: { currentUser: { uid: "staff-1" } },
+}));
 jest.mock("firebase/firestore", () => ({
   collection: jest.fn(() => ({})),
   doc: jest.fn(),
@@ -14,8 +29,10 @@ jest.mock("firebase/firestore", () => ({
   limit: jest.fn(),
   orderBy: jest.fn(),
   query: jest.fn(),
-  setDoc: jest.fn(),
+  runTransaction: jest.fn((_db, callback) => callback(mockTransaction)),
+  serverTimestamp: jest.fn(() => new Date(0)),
   where: jest.fn(),
+  writeBatch: jest.fn(),
 }));
 jest.mock("@/services/teamService", () => ({
   firestoreIdVariants: jest.fn((id: string) => [id]),
@@ -31,21 +48,41 @@ jest.mock("@/services/teamService", () => ({
 
 type ConversationDocument = {
   id: string;
-  data: () => {
+  data: () => ConversationData;
+};
+
+type ConversationData = {
     teamId: string;
-    type: "group";
+    type: "group" | "dm";
     participantIds: string[];
     channelKind?: "admins" | "team";
-  };
+    createdAt: Date;
+    lastMessageAt?: Date | null;
+    lastMessageSenderId?: string | null;
+    lastMessageText?: string | null;
 };
+
+type ConversationStateDocument = {
+  path: string;
+  data: () => { lastReadAt: Date };
+};
+
+type BatchReference = { id: string; path: string };
+type BatchPayload = ConversationData | { lastReadAt: Date };
 
 const teamId = "team-1";
 const staffId = "staff-1";
 const playerId = "player-1";
 const memberIds = [staffId, playerId];
 let conversationDocuments: ConversationDocument[] = [];
+let conversationStateDocuments: ConversationStateDocument[] = [];
 let generatedId = 0;
 let consoleInfo: jest.SpyInstance;
+const mockTransaction = {
+  get: jest.fn(),
+  set: jest.fn(),
+  update: jest.fn(),
+};
 
 function conversationDocument(
   id: string,
@@ -58,6 +95,7 @@ function conversationDocument(
       teamId,
       type: "group",
       participantIds,
+      createdAt: new Date(0),
       ...(channelKind ? { channelKind } : {}),
     }),
   };
@@ -66,8 +104,12 @@ function conversationDocument(
 describe("fetchOrCreateTeamChannelsForUser", () => {
   beforeEach(() => {
     conversationDocuments = [];
+    conversationStateDocuments = [];
     generatedId = 0;
     consoleInfo = jest.spyOn(console, "info").mockImplementation(() => {});
+    (auth as { currentUser: { uid: string } | null }).currentUser = {
+      uid: staffId,
+    };
 
     (getTeamsUserIds as jest.Mock).mockResolvedValue(memberIds);
     (getShortUserInfo as jest.Mock).mockImplementation(
@@ -80,25 +122,45 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
     (doc as jest.Mock).mockImplementation((...args: unknown[]) => {
       if (args.length === 1) {
         generatedId += 1;
-        return { id: `generated-${generatedId}` };
+        return { id: `generated-${generatedId}`, path: `Conversations/generated-${generatedId}` };
       }
-      return { id: args[2] };
+      return {
+        id: String(args[args.length - 1]),
+        path: args.slice(1).map(String).join("/"),
+      };
     });
     (getDocs as jest.Mock).mockImplementation(async () => ({
       docs: conversationDocuments,
       size: conversationDocuments.length,
     }));
-    (setDoc as jest.Mock).mockImplementation(
-      async (
-        reference: { id: string },
-        data: ConversationDocument["data"] extends () => infer T ? T : never,
-      ) => {
-        conversationDocuments.push({
-          id: reference.id,
-          data: () => data,
-        });
-      },
+    (runTransaction as jest.Mock).mockImplementation(
+      async (_db, callback) => callback(mockTransaction),
     );
+    (writeBatch as jest.Mock).mockImplementation(() => {
+      const writes: { reference: BatchReference; data: BatchPayload }[] = [];
+      return {
+        set: jest.fn(
+          (reference: BatchReference, data: BatchPayload) => {
+            writes.push({ reference, data });
+          },
+        ),
+        commit: jest.fn(async () => {
+          for (const { reference, data } of writes) {
+            if ("teamId" in data) {
+              conversationDocuments.push({
+                id: reference.id,
+                data: () => data,
+              });
+            } else {
+              conversationStateDocuments.push({
+                path: reference.path,
+                data: () => data,
+              });
+            }
+          }
+        }),
+      };
+    });
   });
 
   afterEach(() => {
@@ -109,9 +171,28 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
   it("creates both channels when neither exists and reloads them", async () => {
     const channels = await fetchOrCreateTeamChannelsForUser(staffId, teamId);
 
-    expect(setDoc).toHaveBeenCalledTimes(2);
+    expect(writeBatch).toHaveBeenCalledTimes(2);
     expect(conversationDocuments.map((document) => document.data().channelKind))
       .toEqual(["team", "admins"]);
+    expect(conversationStateDocuments).toEqual(
+      expect.arrayContaining([
+        {
+          path: "Users/staff-1/ConversationStates/generated-1",
+          data: expect.any(Function),
+        },
+        {
+          path: "Users/player-1/ConversationStates/generated-1",
+          data: expect.any(Function),
+        },
+        {
+          path: "Users/staff-1/ConversationStates/generated-2",
+          data: expect.any(Function),
+        },
+      ]),
+    );
+    expect(
+      conversationStateDocuments.map((document) => document.data().lastReadAt),
+    ).toEqual([new Date(0), new Date(0), new Date(0)]);
     expect(channels.teamChannel?.participantIds).toEqual(memberIds);
     expect(channels.adminChannel?.participantIds).toEqual([staffId]);
     expect(getDocs).toHaveBeenCalledTimes(2);
@@ -124,7 +205,7 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
 
     const channels = await fetchOrCreateTeamChannelsForUser(staffId, teamId);
 
-    expect(setDoc).toHaveBeenCalledTimes(1);
+    expect(writeBatch).toHaveBeenCalledTimes(1);
     expect(conversationDocuments[1].data().channelKind).toBe("admins");
     expect(channels.teamChannel?.id).toBe("existing-team");
     expect(channels.adminChannel?.participantIds).toEqual([staffId]);
@@ -138,7 +219,7 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
 
     const channels = await fetchOrCreateTeamChannelsForUser(staffId, teamId);
 
-    expect(setDoc).not.toHaveBeenCalled();
+    expect(writeBatch).not.toHaveBeenCalled();
     expect(getDocs).toHaveBeenCalledTimes(1);
     expect(channels.teamChannel?.id).toBe("existing-team");
     expect(channels.adminChannel?.id).toBe("existing-admins");
@@ -151,10 +232,178 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
 
     const channels = await fetchOrCreateTeamChannelsForUser(playerId, teamId);
 
-    expect(setDoc).toHaveBeenCalledTimes(1);
+    expect(writeBatch).toHaveBeenCalledTimes(1);
     expect(conversationDocuments[1].data().channelKind).toBe("admins");
     expect(channels.teamChannel?.id).toBe("existing-team");
     expect(channels.adminChannel?.participantIds).toEqual([staffId, playerId]);
     expect(isUserStaff).toHaveBeenCalled();
+  });
+
+  it("creates read-state documents for all participants in a DM", async () => {
+    const conversation = await createConversation(
+      teamId,
+      memberIds,
+      "dm",
+    );
+
+    expect(conversation.type).toBe("dm");
+    expect(conversationStateDocuments).toHaveLength(2);
+    expect(
+      conversationStateDocuments.map((document) => document.path).sort(),
+    ).toEqual([
+      `Users/${playerId}/ConversationStates/${conversation.id}`,
+      `Users/${staffId}/ConversationStates/${conversation.id}`,
+    ]);
+    expect(
+      conversationStateDocuments.map((document) => document.data().lastReadAt),
+    ).toEqual([new Date(0), new Date(0)]);
+  });
+});
+
+describe("getUnreadMessageCount", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockTransaction.get.mockReset();
+    (auth as { currentUser: { uid: string } | null }).currentUser = {
+      uid: staffId,
+    };
+    (runTransaction as jest.Mock).mockImplementation(
+      async (_db, callback) => callback(mockTransaction),
+    );
+  });
+
+  it("counts messages newer than the user's lastReadAt", async () => {
+    const lastReadAt = new Date(2026, 0, 1);
+    const before = new Date(2025, 11, 31);
+    const equal = new Date(2026, 0, 1);
+    const after = new Date(2026, 0, 2);
+    const messageDocuments = [
+      { ref: { id: "before" } },
+      { ref: { id: "equal" } },
+      { ref: { id: "after" } },
+    ];
+    const snapshots = [
+      { id: "before", timeSent: before },
+      { id: "equal", timeSent: equal },
+      { id: "after", timeSent: after },
+    ];
+
+    mockTransaction.get
+      .mockResolvedValueOnce({
+        exists: () => true,
+        data: () => ({ participantIds: [staffId, playerId] }),
+      })
+      .mockResolvedValueOnce({
+        exists: () => true,
+        data: () => ({ lastReadAt }),
+      });
+    for (const snapshot of snapshots) {
+      mockTransaction.get.mockResolvedValueOnce({
+        id: snapshot.id,
+        exists: () => true,
+        data: () => ({ timeSent: snapshot.timeSent }),
+      });
+    }
+    (getDocs as jest.Mock).mockResolvedValue({ docs: messageDocuments });
+
+    await expect(getUnreadMessageCount("conversation-1")).resolves.toBe(1);
+    expect(runTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects when signed out", async () => {
+    (auth as { currentUser: { uid: string } | null }).currentUser = null;
+
+    await expect(getUnreadMessageCount("conversation-1")).rejects.toThrow(
+      "You need to be signed in.",
+    );
+    expect(runTransaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects when the user is not a conversation participant", async () => {
+    mockTransaction.get.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({ participantIds: [playerId] }),
+    });
+
+    await expect(getUnreadMessageCount("conversation-1")).rejects.toThrow(
+      `User ${staffId} is not a participant in conversation conversation-1.`,
+    );
+    expect(getDocs).not.toHaveBeenCalled();
+  });
+});
+
+describe("markConversationRead", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockTransaction.get.mockReset();
+    mockTransaction.set.mockReset();
+    mockTransaction.update.mockReset();
+    (auth as { currentUser: { uid: string } | null }).currentUser = {
+      uid: staffId,
+    };
+    (runTransaction as jest.Mock).mockImplementation(
+      async (_db, callback) => callback(mockTransaction),
+    );
+  });
+
+  it("updates the signed-in participant's state with server time", async () => {
+    mockTransaction.get
+      .mockResolvedValueOnce({
+        exists: () => true,
+        data: () => ({ participantIds: [staffId, playerId] }),
+      })
+      .mockResolvedValueOnce({ exists: () => true });
+
+    await expect(markConversationRead("conversation-1")).resolves.toBeUndefined();
+
+    expect(mockTransaction.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: `Users/${staffId}/ConversationStates/conversation-1`,
+      }),
+      { lastReadAt: serverTimestamp() },
+    );
+  });
+
+  it("rejects when signed out", async () => {
+    (auth as { currentUser: { uid: string } | null }).currentUser = null;
+
+    await expect(markConversationRead("conversation-1")).rejects.toThrow(
+      "You need to be signed in.",
+    );
+    expect(runTransaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects when the user is not a conversation participant", async () => {
+    mockTransaction.get.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({ participantIds: [playerId] }),
+    });
+
+    await expect(markConversationRead("conversation-1")).rejects.toThrow(
+      `User ${staffId} is not a participant in conversation conversation-1.`,
+    );
+    expect(mockTransaction.update).not.toHaveBeenCalled();
+  });
+
+  it("creates a missing state with server time", async () => {
+    mockTransaction.get
+      .mockResolvedValueOnce({
+        exists: () => true,
+        data: () => ({ participantIds: [staffId, playerId] }),
+      })
+      .mockResolvedValueOnce({ exists: () => false });
+
+    await expect(
+      markConversationRead("conversation-1"),
+    ).resolves.toBeUndefined();
+
+    expect(runTransaction).toHaveBeenCalledTimes(1);
+    expect(mockTransaction.set).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: `Users/${staffId}/ConversationStates/conversation-1`,
+      }),
+      { lastReadAt: serverTimestamp() },
+    );
+    expect(mockTransaction.update).not.toHaveBeenCalled();
   });
 });

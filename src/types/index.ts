@@ -87,6 +87,10 @@ export interface Conversation {
   lastMessage?: { id: string; text: string; senderId: string; timeSent: Date; deletedAt?: Date };
 }
 
+export interface ConversationState {
+  lastReadAt: UserReadStamp;
+}
+
 export interface Message {
   conversationId: string;
   type: MessageType;

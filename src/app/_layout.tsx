@@ -5,7 +5,34 @@ import {
   AtkinsonHyperlegible_700Bold,
   useFonts,
 } from "@expo-google-fonts/atkinson-hyperlegible";
+import {
+  deleteMessage,
+  editMessage,
+  sendMessage,
+} from "@/services/messageService";
+import {
+  getUnreadMessageCount,
+  markConversationRead,
+} from "@/services/conversationService";
 import "../../global.css";
+
+if (__DEV__) {
+  Object.assign(globalThis, {
+    testSendMessage: (conversationId: string, text: string) =>
+      sendMessage(conversationId, text),
+    testEditMessage: (
+      conversationId: string,
+      messageId: string,
+      text: string,
+    ) => editMessage(conversationId, messageId, text),
+    testDeleteMessage: (conversationId: string, messageId: string) =>
+      deleteMessage(conversationId, messageId),
+    testGetUnreadMessageCount: (conversationId: string) =>
+      getUnreadMessageCount(conversationId),
+    testMarkConversationRead: (conversationId: string) =>
+      markConversationRead(conversationId),
+  });
+}
 
 const queryClient = new QueryClient();
 
