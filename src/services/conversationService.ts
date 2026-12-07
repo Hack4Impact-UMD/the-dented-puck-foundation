@@ -44,7 +44,9 @@ export class DuplicateConversationError extends Error {
 function mapConversationDocument(
   conversationSnapshot: QueryDocumentSnapshot,
 ): ConversationWithId {
-  const conversation = conversationSnapshot.data();
+  const conversation = conversationSnapshot.data({
+    serverTimestamps: "estimate",
+  });
   const createdAt = timestampToDate(conversation.createdAt);
   if (!createdAt) {
     throw new Error(

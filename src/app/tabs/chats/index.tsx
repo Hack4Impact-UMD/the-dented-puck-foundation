@@ -314,6 +314,7 @@ export default function ChatsScreen() {
   const [isProfileLoading, setIsProfileLoading] = useState(true);
   const [liveErrorState, setLiveErrorState] = useState<{
     contextKey: string;
+    source: "conversations" | `latest:${string}`;
     error: Error;
   } | null>(null);
 
@@ -621,6 +622,12 @@ export default function ChatsScreen() {
             }),
           );
           if (active && sequence === updateSequence) {
+            setLiveErrorState((current) =>
+              current?.contextKey === liveContextKey &&
+              current.source === "conversations"
+                ? null
+                : current,
+            );
             const sortedRows = rows.sort(byMostRecent);
             const currentRows = queryClient.getQueryData<
               MessageRowConversation[]
@@ -642,13 +649,21 @@ export default function ChatsScreen() {
               ? error
               : new Error("Unable to process conversation updates.");
           console.error("Chat conversation update failed:", listenerError);
-          setLiveErrorState({ contextKey: liveContextKey, error: listenerError });
+          setLiveErrorState({
+            contextKey: liveContextKey,
+            source: "conversations",
+            error: listenerError,
+          });
         }
       },
       (error) => {
         if (!active) return;
         console.error("Chat conversation listener failed:", error);
-        setLiveErrorState({ contextKey: liveContextKey, error });
+        setLiveErrorState({
+          contextKey: liveContextKey,
+          source: "conversations",
+          error,
+        });
       },
     );
 
@@ -687,6 +702,13 @@ export default function ChatsScreen() {
               ? await getShortUserInfo(message.senderId)
               : null;
             if (!active || sequence !== updateSequence) return;
+
+            setLiveErrorState((current) =>
+              current?.contextKey === liveContextKey &&
+              current.source === `latest:${id}`
+                ? null
+                : current,
+            );
 
             if (type === "dm") {
               queryClient.setQueryData<MessageRowConversation[]>(
@@ -762,13 +784,21 @@ export default function ChatsScreen() {
                 ? error
                 : new Error("Unable to process latest-message updates.");
             console.error("Latest-message listener failed:", id, listenerError);
-            setLiveErrorState({ contextKey: liveContextKey, error: listenerError });
+            setLiveErrorState({
+              contextKey: liveContextKey,
+              source: `latest:${id}`,
+              error: listenerError,
+            });
           }
         },
         (error) => {
           if (!active) return;
           console.error("Latest-message listener failed:", id, error);
-          setLiveErrorState({ contextKey: liveContextKey, error });
+          setLiveErrorState({
+            contextKey: liveContextKey,
+            source: `latest:${id}`,
+            error,
+          });
         },
       );
       unsubscribes.push(unsubscribe);

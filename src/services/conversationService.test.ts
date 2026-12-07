@@ -139,23 +139,32 @@ describe("subscribeToConversationsForUserAndTeam", () => {
       onError,
     );
     const onSnapshotUpdate = (onSnapshot as jest.Mock).mock.calls[0][1];
+    const snapshotData = jest.fn(
+      (options?: { serverTimestamps?: string }) => ({
+        teamId,
+        type: "dm",
+        participantIds: [staffId, playerId],
+        createdAt:
+          options?.serverTimestamps === "estimate"
+            ? { toDate: () => new Date(0) }
+            : null,
+        lastMessageAt: new Date(1),
+        lastMessageSenderId: playerId,
+        lastMessageText: "Hi",
+      }),
+    );
     onSnapshotUpdate({
       docs: [
         {
           id: "dm-1",
-          data: () => ({
-            teamId,
-            type: "dm",
-            participantIds: [staffId, playerId],
-            createdAt: new Date(0),
-            lastMessageAt: new Date(1),
-            lastMessageSenderId: playerId,
-            lastMessageText: "Hi",
-          }),
+          data: snapshotData,
         },
       ],
     });
 
+    expect(snapshotData).toHaveBeenCalledWith({
+      serverTimestamps: "estimate",
+    });
     expect(onConversations).toHaveBeenCalledWith([
       {
         id: "dm-1",
