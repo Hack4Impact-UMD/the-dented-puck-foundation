@@ -1,8 +1,11 @@
 import {
+  collection,
   doc,
   getDocs,
+  query,
   runTransaction,
   serverTimestamp,
+  where,
   writeBatch,
 } from "firebase/firestore";
 import { auth } from "@/firebase";
@@ -15,6 +18,7 @@ import {
   createConversation,
   fetchOrCreateTeamChannelsForUser,
   getUnreadMessageCount,
+  getUnreadMessageCountForTeam,
   markConversationRead,
 } from "./conversationService";
 
@@ -405,5 +409,115 @@ describe("markConversationRead", () => {
       { lastReadAt: serverTimestamp() },
     );
     expect(mockTransaction.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("getUnreadMessageCountForTeam", () => {
+  let consoleInfo: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockTransaction.get.mockReset();
+    consoleInfo = jest.spyOn(console, "info").mockImplementation(() => {});
+    (auth as { currentUser: { uid: string } | null }).currentUser = {
+      uid: staffId,
+    };
+    (runTransaction as jest.Mock).mockImplementation(
+      async (_db, callback) => callback(mockTransaction),
+    );
+    (doc as jest.Mock).mockImplementation((...args: unknown[]) => ({
+      path: args.slice(1).map(String).join("/"),
+    }));
+    (collection as jest.Mock).mockImplementation((...args: unknown[]) => ({
+      path: args.slice(1).map(String).join("/"),
+    }));
+    (where as jest.Mock).mockImplementation(
+      (field: string, _operator: string, value: unknown) => ({ field, value }),
+    );
+    (query as jest.Mock).mockImplementation(
+      (source: { path: string }, ...constraints: { field: string; value: unknown }[]) => ({
+        source,
+        constraints,
+      }),
+    );
+
+    const makeConversation = (id: string, type: "group" | "dm") => ({
+      id,
+      data: () => ({
+        teamId,
+        type,
+        participantIds: [staffId],
+        createdAt: new Date(0),
+      }),
+    });
+    const groupConversations = [
+      makeConversation("group-1", "group"),
+      makeConversation("group-2", "group"),
+    ];
+    const directConversations = [makeConversation("dm-1", "dm")];
+    const messageIdsByConversation: Record<string, string[]> = {
+      "group-1": ["group-1-message-1", "group-1-message-2"],
+      "group-2": ["group-2-message-1"],
+      "dm-1": ["dm-1-message-1"],
+    };
+    const messageTimes = new Map([
+      ["group-1-message-1", new Date(2026, 0, 2)],
+      ["group-1-message-2", new Date(2026, 0, 3)],
+      ["group-2-message-1", new Date(2025, 11, 31)],
+      ["dm-1-message-1", new Date(2026, 0, 2)],
+    ]);
+
+    (getDocs as jest.Mock).mockImplementation(async (reference: {
+      path?: string;
+      source?: { path: string };
+      constraints?: { field: string; value: unknown }[];
+    }) => {
+      if (reference.constraints) {
+        const type = reference.constraints.find(
+          (constraint) => constraint.field === "type",
+        )?.value;
+        const docs = type === "group" ? groupConversations : directConversations;
+        return { docs, size: docs.length };
+      }
+
+      const conversationId = reference.path?.split("/")[1];
+      const messageIds = messageIdsByConversation[conversationId ?? ""] ?? [];
+      return {
+        docs: messageIds.map((id) => ({
+          id,
+          ref: { path: `Conversations/${conversationId}/messages/${id}` },
+        })),
+      };
+    });
+    mockTransaction.get.mockImplementation(async (reference: { path: string }) => {
+      const pathParts = reference.path.split("/");
+      if (pathParts[0] === "Conversations" && pathParts.length === 2) {
+        return {
+          exists: () => true,
+          data: () => ({ participantIds: [staffId] }),
+        };
+      }
+      if (pathParts[0] === "Users") {
+        return {
+          exists: () => true,
+          data: () => ({ lastReadAt: new Date(2026, 0, 1) }),
+        };
+      }
+
+      const messageId = pathParts[pathParts.length - 1];
+      return {
+        id: messageId,
+        exists: () => true,
+        data: () => ({ timeSent: messageTimes.get(messageId) }),
+      };
+    });
+  });
+
+  afterEach(() => {
+    consoleInfo.mockRestore();
+  });
+
+  it("adds unread counts across group and direct conversations for the team", async () => {
+    await expect(getUnreadMessageCountForTeam(teamId)).resolves.toBe(3);
   });
 });

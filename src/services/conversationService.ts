@@ -127,39 +127,41 @@ export async function convertConvListToMessageRowConvList(
         conversation.id,
         "messages",
       );
-      // Fetch each participant's profile and newest message concurrently.
-      const participants = await Promise.all(
-        conversation.participantIds.map(async (participantId) => {
-          const [userInfo, messagesSnapshot] = await Promise.all([
-            getShortUserInfo(participantId),
-            getDocs(
-              query(
-                messagesRef,
-                where("senderId", "in", firestoreIdVariants(participantId)),
-                orderBy("timeSent", "desc"),
-                limit(1),
+      const [participants, unread] = await Promise.all([
+        Promise.all(
+          conversation.participantIds.map(async (participantId) => {
+            const [userInfo, messagesSnapshot] = await Promise.all([
+              getShortUserInfo(participantId),
+              getDocs(
+                query(
+                  messagesRef,
+                  where("senderId", "in", firestoreIdVariants(participantId)),
+                  orderBy("timeSent", "desc"),
+                  limit(1),
+                ),
               ),
-            ),
-          ]);
-          const latestMessage = messagesSnapshot.docs[0]?.data();
-          console.info(
-            "[conversationService] Loaded conversation participant activity.",
-            {
-              conversationId: conversation.id,
-              participantId,
-              profileLoaded: true,
-              latestMessageFound: Boolean(latestMessage),
-              latestMessageTime: latestMessage?.timeSent.toMillis() ?? null,
-            },
-          );
+            ]);
+            const latestMessage = messagesSnapshot.docs[0]?.data();
+            console.info(
+              "[conversationService] Loaded conversation participant activity.",
+              {
+                conversationId: conversation.id,
+                participantId,
+                profileLoaded: true,
+                latestMessageFound: Boolean(latestMessage),
+                latestMessageTime: latestMessage?.timeSent.toMillis() ?? null,
+              },
+            );
 
-          return {
-            userInfo,
-            latestMessage,
-            updatedAt: latestMessage?.timeSent.toMillis() ?? 0,
-          };
-        }),
-      );
+            return {
+              userInfo,
+              latestMessage,
+              updatedAt: latestMessage?.timeSent.toMillis() ?? 0,
+            };
+          }),
+        ),
+        getUnreadMessageCount(conversation.id),
+      ]);
 
       // The newest participant message supplies the preview and conversation time.
       const mostRecentMessage = participants
@@ -191,7 +193,7 @@ export async function convertConvListToMessageRowConvList(
         lastSender: mostRecentMessage?.userInfo.name ?? "",
         lastMessage: mostRecentMessage?.latestMessage.text ?? "",
         updatedAt: mostRecentMessage?.updatedAt ?? 0,
-        unread: Math.floor(Math.random() * 3),
+        unread,
       };
     }),
   );
@@ -422,6 +424,24 @@ export async function getUnreadMessageCount(
   });
 }
 
+export async function getUnreadMessageCountForTeam(
+  teamId: string,
+): Promise<number> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("You need to be signed in.");
+
+  const [groupConversations, directConversations] = await Promise.all([
+    fetchConversationsForUserAndTeam(user.uid, teamId, "group"),
+    fetchConversationsForUserAndTeam(user.uid, teamId, "dm"),
+  ]);
+  const conversationCounts = await Promise.all(
+    [...groupConversations, ...directConversations].map((conversation) =>
+      getUnreadMessageCount(conversation.id),
+    ),
+  );
+  return conversationCounts.reduce((total, count) => total + count, 0);
+}
+
 function sameParticipantSet(
   participantIds: string[],
   expectedParticipantIds: string[],
@@ -648,9 +668,10 @@ export async function convertUserChannelsToChannels(
   );
   const channels = await Promise.all(
     channelEntries.map(async ({ id, conversation }) => {
-      const latestMessage = await fetchLatestConversationMessage(
-        conversation.id,
-      );
+      const [latestMessage, unread] = await Promise.all([
+        fetchLatestConversationMessage(conversation.id),
+        getUnreadMessageCount(conversation.id),
+      ]);
       const lastSender = latestMessage
         ? await getShortUserInfo(latestMessage.senderId)
         : null;
@@ -664,7 +685,7 @@ export async function convertUserChannelsToChannels(
         lastSender: lastSender?.name ?? "",
         lastMessage: latestMessage?.text ?? "",
         updatedAt: latestMessage?.timeSent.getTime() ?? 0,
-        unread: Math.floor(Math.random() * 3),
+        unread,
       };
     }),
   );

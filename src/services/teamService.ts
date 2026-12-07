@@ -552,7 +552,6 @@ export async function getTeamsUserIds(teamId: string): Promise<string[]> {
 }
 
 // Fetch and sort teams into options for the chat team dropdown.
-// Temporarily randomize unread count until we implement it for conversations
 export async function fetchTeamOptions(
   teamIds: string[],
   role: Role,
@@ -576,7 +575,7 @@ export async function fetchTeamOptions(
         name: team.name,
         role,
         memberCount: memberIds.length,
-        unread: Math.floor(Math.random() * 3),
+        unread: 0,
       };
     }),
   );

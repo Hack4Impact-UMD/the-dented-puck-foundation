@@ -33,6 +33,7 @@ import {
   convertUserChannelsToChannels,
   fetchOrCreateTeamChannelsForUser,
   fetchConversationsForUserAndTeam,
+  getUnreadMessageCountForTeam,
 } from "@/services/conversationService";
 
 // PLACEHOLDER until chats are fetched
@@ -139,7 +140,7 @@ function SectionTab({
       accessibilityState={{ selected: active }}
       accessibilityLabel={
         unread
-          ? `${label}, ${unread} unread ${unread === 1 ? "conversation" : "conversations"}`
+          ? `${label}, ${unread} unread ${unread === 1 ? "message" : "messages"}`
           : label
       }
       onPress={onPress}
@@ -236,7 +237,13 @@ export default function ChatsScreen() {
       }
 
       const teamIds = await getUsersTeams(profile.userId);
-      return fetchTeamOptions(teamIds, profile.role);
+      const options = await fetchTeamOptions(teamIds, profile.role);
+      return Promise.all(
+        options.map(async (option) => ({
+          ...option,
+          unread: await getUnreadMessageCountForTeam(option.teamId),
+        })),
+      );
     },
   });
 
@@ -420,11 +427,15 @@ export default function ChatsScreen() {
         <SectionTab
           label="Channels"
           active={section === "channels"}
+          unread={channels.reduce((total, channel) => total + channel.unread, 0)}
           onPress={() => setSection("channels")}
         />
         <SectionTab
           label="Messages"
-          unread={conversations.filter((c) => c.unread > 0).length}
+          unread={conversations.reduce(
+            (total, conversation) => total + conversation.unread,
+            0,
+          )}
           active={section === "messages"}
           onPress={() => setSection("messages")}
         />
