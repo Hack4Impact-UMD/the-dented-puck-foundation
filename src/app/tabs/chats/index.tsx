@@ -25,6 +25,7 @@ import {
   useRootNavigationState,
 } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { waitForPendingWrites } from "firebase/firestore";
 
 import TeamDropdown, { type TeamOption } from "@/components/chats/TeamDropdown";
 import MessageRow, {
@@ -33,7 +34,7 @@ import MessageRow, {
 import { formatChatTime } from "@/utils/formatChatTime";
 import type { Channel, Role, ShortUserInfo } from "@/types";
 import { getProfile } from "@/services/profileService";
-import { auth } from "@/firebase";
+import { auth, db } from "@/firebase";
 import {
   getShortUserInfo,
   fetchTeamOptions,
@@ -314,7 +315,7 @@ export default function ChatsScreen() {
   const [isProfileLoading, setIsProfileLoading] = useState(true);
   const [liveErrorState, setLiveErrorState] = useState<{
     contextKey: string;
-    source: "conversations" | `latest:${string}`;
+    source: "conversations" | "latest-write-barrier" | `latest:${string}`;
     error: Error;
   } | null>(null);
 
@@ -690,7 +691,10 @@ export default function ChatsScreen() {
       conversationRefsKey,
     ] as const;
 
-    for (const { id, type } of refs) {
+    const subscribeToConversation = ({
+      id,
+      type,
+    }: (typeof refs)[number]) => {
       let isInitialSnapshot = true;
       let updateSequence = 0;
       const unsubscribe = subscribeToLatestMessage(
@@ -802,7 +806,37 @@ export default function ChatsScreen() {
         },
       );
       unsubscribes.push(unsubscribe);
-    }
+    };
+
+    // The conversation list can expose local writes before the server commits
+    // them; wait so message rules can read the committed parent document.
+    void waitForPendingWrites(db)
+      .then(() => {
+        if (!active) return;
+        setLiveErrorState((current) =>
+          current?.contextKey === liveContextKey &&
+          current.source === "latest-write-barrier"
+            ? null
+            : current,
+        );
+        refs.forEach(subscribeToConversation);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        const listenerError =
+          error instanceof Error
+            ? error
+            : new Error("Unable to wait for Firestore writes to complete.");
+        console.error(
+          "Unable to start latest-message listeners after Firestore writes:",
+          listenerError,
+        );
+        setLiveErrorState({
+          contextKey: liveContextKey,
+          source: "latest-write-barrier",
+          error: listenerError,
+        });
+      });
 
     return () => {
       active = false;
