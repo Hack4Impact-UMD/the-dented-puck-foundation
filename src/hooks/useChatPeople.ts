@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { auth } from '@/firebase';
-import { getUserProfile } from '@/services/authService';
+import { getUserProfile, isStaffRole } from '@/services/authService';
 import { getProfile } from '@/services/profileService';
-import { getShortUserInfo, getTeamsUserIds } from '@/services/teamService';
+import { fetchConversationParticipantIds } from '@/services/conversationService';
+import { getShortUserInfo } from '@/services/teamService';
 import type { ShortUserInfo } from '@/types';
 import { isOwnMessage, isStaffRole } from '@/utils/chatFormat';
 
