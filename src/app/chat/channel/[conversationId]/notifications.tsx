@@ -13,7 +13,7 @@ import {
 } from '@/hooks/useChannelNotificationSettings';
 import type { ChannelParams } from '@/utils/chatNavigation';
 
-/** Notifications for a channel (Figma 7311): what to be told about, and muting. */
+
 export default function ChannelNotificationsScreen() {
   const { conversationId, name: rawName } = useLocalSearchParams<ChannelParams>();
   const name = rawName || 'team';

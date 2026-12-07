@@ -1,4 +1,5 @@
 import { Pressable, Text, View } from 'react-native';
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import { skipFocusProps, useScreenReaderProps, type ScreenReaderStopProps } from '@/components/accessibility';
 import { Avatar } from '@/components/ui/Avatar';
 import {
@@ -88,15 +89,29 @@ export function MessageBubble({
       ) : null}
       {/* About 250 of Figma's 380 px; a share of the width wraps better at large text sizes. */}
       <View className={`max-w-[78%] shrink gap-2 ${outgoing ? 'items-end' : 'items-start'}`}>
-        {interactive ? (
-          <Pressable {...bodyA11y} {...skipFocusProps(hideFromScreenReader)} onLongPress={onLongPress} delayLongPress={350} className={`${bodyClassName} active:opacity-80`}>
-            {body}
-          </Pressable>
-        ) : (
-          <View {...bodyA11y} className={bodyClassName}>
-            {body}
-          </View>
-        )}
+        <View className={`flex-row items-end gap-1 ${outgoing ? 'justify-end' : 'justify-start'}`}>
+          {interactive ? (
+            <Pressable {...bodyA11y} {...skipFocusProps(hideFromScreenReader)} onLongPress={onLongPress} delayLongPress={350} className={`${bodyClassName} active:opacity-80`}>
+              {body}
+            </Pressable>
+          ) : (
+            <View {...bodyA11y} className={bodyClassName}>
+              {body}
+            </View>
+          )}
+          {onLongPress ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Message actions"
+              accessibilityHint="Opens Edit and Delete options"
+              {...skipFocusProps(hideFromScreenReader)}
+              onPress={onLongPress}
+              className="h-11 w-11 items-center justify-center rounded-full active:opacity-70"
+            >
+              <Ionicons name="ellipsis-horizontal" size={20} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     </View>
   );

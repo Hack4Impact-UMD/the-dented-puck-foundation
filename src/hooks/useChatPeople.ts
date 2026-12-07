@@ -1,12 +1,11 @@
 import { useMemo } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { auth } from '@/firebase';
-import { getUserProfile, isStaffRole } from '@/services/authService';
+import { getUserProfile } from '@/services/authService';
 import { getProfile } from '@/services/profileService';
-import { fetchConversationParticipantIds } from '@/services/conversationService';
-import { getShortUserInfo } from '@/services/teamService';
+import { getShortUserInfo, getTeamsUserIds, isUserStaff } from '@/services/teamService';
 import type { ShortUserInfo } from '@/types';
-import { isOwnMessage, isStaffRole } from '@/utils/chatFormat';
+import { isOwnMessage } from '@/utils/chatFormat';
 
 // The signed-in user, for "(You)" and for telling which messages are theirs.
 // getUserProfile only accepts the seeded user format (numeric userId, username). Accounts
@@ -73,8 +72,8 @@ export function useTeamMembers(teamId: string | undefined) {
       const members = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
       const byName = (a: ShortUserInfo, b: ShortUserInfo) => a.name.localeCompare(b.name);
       return {
-        staff: members.filter((m) => isStaffRole(m.role)).sort(byName),
-        players: members.filter((m) => !isStaffRole(m.role)).sort(byName),
+        staff: members.filter((m) => isUserStaff(m)).sort(byName),
+        players: members.filter((m) => !isUserStaff(m)).sort(byName),
         total: ids.length,
       };
     },

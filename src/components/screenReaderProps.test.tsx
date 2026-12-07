@@ -947,6 +947,7 @@ describe('ActionSheet', () => {
         actions={[{ key: 'take', label: 'Take photo', onPress: noop, screenReader: { label: 'take label', hint: 'take hint', pressAnnouncement: 'Camera open' } }]}
       />,
     );
+    expect(screen.getByText('Take photo')).toBeTruthy();
     expect(screen.getByHintText('take hint')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('take label'));
     expect(announce).toHaveBeenLastCalledWith('Camera open');

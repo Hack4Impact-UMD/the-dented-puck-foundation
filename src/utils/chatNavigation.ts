@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 
 // Routes for the chatroom screens (src/app/chat). Params let the header show right away,
-// before anything loads; the screens still work from a bare link like /chat/dm/9001.
+// before anything loads
 
 export type DirectMessageParams = {
   conversationId: string;

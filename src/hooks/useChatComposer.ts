@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { Alert } from 'react-native';
 import { announceForScreenReader } from '@/components/accessibility';
 import { useDeleteMessage, useEditMessage, useSendMessage } from '@/hooks/useMessages';
@@ -14,9 +14,15 @@ export function useChatComposer(conversationId: string) {
   const edit = useEditMessage(conversationId);
   const remove = useDeleteMessage(conversationId);
 
-  const [draft, setDraft] = useState('');
+  const [draft, setDraftState] = useState('');
   const [editing, setEditing] = useState<MessageWithId | null>(null);
   const [error, setError] = useState<string>();
+  const draftRevision = useRef(0);
+
+  const setDraft = useCallback<Dispatch<SetStateAction<string>>>((value) => {
+    draftRevision.current += 1;
+    setDraftState(value);
+  }, []);
 
   const text = draft.trim();
   const canSend = editing ? text.length > 0 && text !== editing.text : text.length > 0;
@@ -25,44 +31,45 @@ export function useChatComposer(conversationId: string) {
   const submit = useCallback(() => {
     if (!canSend) return;
     setError(undefined);
+    const submittedRevision = draftRevision.current;
 
     if (editing) {
       const target = editing;
-      setDraft('');
+      setDraftState('');
       setEditing(null);
-      edit.mutate(
-        { messageId: target.id, text },
-        {
-          onSuccess: () => announceForScreenReader('Message edited'),
-          onError: (err) => {
+      void edit.mutateAsync({ messageId: target.id, text }).then(
+        () => announceForScreenReader('Message edited'),
+        (err: unknown) => {
+          if (draftRevision.current === submittedRevision) {
             setEditing(target);
-            setDraft(text);
-            setError(getMessageError(err));
-          },
+            setDraftState(text);
+          }
+          setError(getMessageError(err));
         },
       );
       return;
     }
 
-    setDraft('');
-    send.mutate(text, {
-      onError: (err) => {
-        // Don't overwrite anything typed since.
-        setDraft((current) => current || text);
-        setError(getMessageError(err));
-      },
+    setDraftState('');
+    void send.mutateAsync(text).catch((err: unknown) => {
+      if (draftRevision.current === submittedRevision && !editing) {
+        setDraftState(text);
+      }
+      setError(getMessageError(err));
     });
   }, [canSend, editing, edit, send, text]);
 
   const startEdit = useCallback((message: MessageWithId) => {
+    draftRevision.current += 1;
     setError(undefined);
     setEditing(message);
-    setDraft(message.text);
+    setDraftState(message.text);
   }, []);
 
   const cancelEdit = useCallback(() => {
+    draftRevision.current += 1;
     setEditing(null);
-    setDraft('');
+    setDraftState('');
   }, []);
 
   // Asks first; deleting can't be undone.

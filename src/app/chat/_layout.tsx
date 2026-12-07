@@ -1,7 +1,7 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
-// Chatrooms sit outside the tabs so the tab bar is hidden (Figma 7220, 7300, 7310, 7311).
+// Chatrooms sit outside the tabs so the tab bar is hidden
 export default function ChatLayout() {
   return (
     <>

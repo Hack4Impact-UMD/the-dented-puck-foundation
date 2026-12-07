@@ -12,7 +12,7 @@ function daysBetween(earlier: Date, later: Date) {
   return Math.round((startOfDay(later) - startOfDay(earlier)) / DAY_MS);
 }
 
-// "6:10 PM", shown under or beside each message
+
 export function formatMessageTime(date: Date): string {
   return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
@@ -20,7 +20,6 @@ export function formatMessageTime(date: Date): string {
 export type DayLabel = { label: string; spoken: string };
 
 // Date pill between days: "Today", "Yesterday", "Thursday" within a week, otherwise "Nov 7"
-// ("Nov 7, 2025" in another year). `spoken` never uses abbreviations.
 export function formatDayLabel(date: Date, now: Date = new Date()): DayLabel {
   const daysAgo = daysBetween(date, now);
   if (daysAgo <= 0) return { label: 'Today', spoken: 'Today' };
@@ -90,11 +89,7 @@ export function roleLabel(role: Role | undefined): string | undefined {
   }
 }
 
-export function isStaffRole(role: Role | undefined): boolean {
-  return role === 'super-admin' || role === 'team-staff' || role === 'global-admin';
-}
-
-// messageService takes the Firestore doc ID ( ex"conversation_401")
+// messageService takes the Firestore doc ID ("conversation_401")
 // the chat list and routes using the bare ID ("401").
 export function conversationDocId(id: string): string {
   return id.startsWith('conversation_') ? id : `conversation_${id}`;

@@ -1,4 +1,5 @@
 import { Pressable, Text, View } from 'react-native';
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import { skipFocusProps, useScreenReaderProps, type ScreenReaderStopProps } from '@/components/accessibility';
 import { Avatar } from '@/components/ui/Avatar';
 import { Tag } from '@/components/ui/Tag';
@@ -25,11 +26,10 @@ type Props = ScreenReaderStopProps & {
   deleted?: boolean;
   /** Long press on the message (opens the Edit / Delete sheet for your own messages). */
   onLongPress?: () => void;
-  /** Offered to screen readers as actions on the message. Pass the same ones the long-press sheet shows. */
+  /** Offered to screen readers as actions on the message. */
   actions?: MessageAction[];
 };
 
-/** One message in a team channel (Figma 7300): avatar, name, role tag, time and text. */
 export function ChannelMessage({
   sender,
   text,
@@ -75,15 +75,29 @@ export function ChannelMessage({
     <View {...screenReaderProps} className="flex-row items-start gap-3">
       <Avatar name={sender} size={44} tone={avatarTone} />
       <View className="flex-1 gap-2">
-        {interactive ? (
-          <Pressable {...bodyA11y} {...skipFocusProps(hideFromScreenReader)} onLongPress={onLongPress} delayLongPress={350} className="gap-0.5 active:opacity-80">
-            {body}
-          </Pressable>
-        ) : (
-          <View {...bodyA11y} className="gap-0.5">
-            {body}
-          </View>
-        )}
+        <View className="flex-row items-start gap-1">
+          {interactive ? (
+            <Pressable {...bodyA11y} {...skipFocusProps(hideFromScreenReader)} onLongPress={onLongPress} delayLongPress={350} className="flex-1 gap-0.5 active:opacity-80">
+              {body}
+            </Pressable>
+          ) : (
+            <View {...bodyA11y} className="flex-1 gap-0.5">
+              {body}
+            </View>
+          )}
+          {onLongPress ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Message actions"
+              accessibilityHint="Opens Edit and Delete options"
+              {...skipFocusProps(hideFromScreenReader)}
+              onPress={onLongPress}
+              className="h-11 w-11 items-center justify-center rounded-full active:opacity-70"
+            >
+              <Ionicons name="ellipsis-horizontal" size={20} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     </View>
   );

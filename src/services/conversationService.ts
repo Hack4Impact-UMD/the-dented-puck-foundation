@@ -31,13 +31,6 @@ export async function fetchConversationsForUserAndTeam(
   type: ConversationType,
 ): Promise<ConversationWithId[]> {
   const teamIdVariants = firestoreIdVariants(teamId);
-  const startedAt = Date.now();
-  console.info("[conversationService] Fetching conversations.", {
-    userId,
-    teamId,
-    teamIdVariants,
-    type,
-  });
   const snapshots = await Promise.all(
     teamIdVariants.map(async (firestoreTeamId) => {
       const snapshot = await getDocs(
@@ -48,12 +41,6 @@ export async function fetchConversationsForUserAndTeam(
           where("participantIds", "array-contains", userId),
         ),
       );
-      console.info("[conversationService] Conversation query completed.", {
-        firestoreTeamId,
-        type,
-        documentCount: snapshot.size,
-        documentIds: snapshot.docs.map((document) => document.id),
-      });
       return snapshot;
     }),
   );
@@ -84,18 +71,6 @@ export async function fetchConversationsForUserAndTeam(
       };
     },
   );
-  console.info("[conversationService] Conversations fetched and mapped.", {
-    userId,
-    teamId,
-    type,
-    queryDocumentCount: snapshots.reduce(
-      (count, snapshot) => count + snapshot.size,
-      0,
-    ),
-    uniqueConversationCount: conversations.length,
-    conversations,
-    durationMs: Date.now() - startedAt,
-  });
   return conversations;
 }
 
@@ -103,11 +78,6 @@ export async function fetchConversationsForUserAndTeam(
 export async function convertConvListToMessageRowConvList(
   conversations: ConversationWithId[],
 ): Promise<MessageRowConversation[]> {
-  const startedAt = Date.now();
-  console.info("[conversationService] Building message rows.", {
-    conversationCount: conversations.length,
-    conversationIds: conversations.map((conversation) => conversation.id),
-  });
   const rows = await Promise.all(
     conversations.map(async (conversation) => {
       // Messages are nested under the Firestore document, whose ID has a prefix.
@@ -121,7 +91,12 @@ export async function convertConvListToMessageRowConvList(
       const participants = await Promise.all(
         conversation.participantIds.map(async (participantId) => {
           const [userInfo, messagesSnapshot] = await Promise.all([
-            getShortUserInfo(participantId),
+            // A participant without a readable Users doc shouldn't hide the whole DM list.
+            getShortUserInfo(participantId).catch(() => ({
+              name: "Unknown user",
+              role: "player" as const,
+              userId: participantId,
+            })),
             getDocs(
               query(
                 messagesRef,
@@ -132,16 +107,6 @@ export async function convertConvListToMessageRowConvList(
             ),
           ]);
           const latestMessage = messagesSnapshot.docs[0]?.data();
-          console.info(
-            "[conversationService] Loaded conversation participant activity.",
-            {
-              conversationId: conversation.id,
-              participantId,
-              profileLoaded: true,
-              latestMessageFound: Boolean(latestMessage),
-              latestMessageTime: latestMessage?.timeSent.toMillis() ?? null,
-            },
-          );
 
           return {
             userInfo,
@@ -171,6 +136,9 @@ export async function convertConvListToMessageRowConvList(
 
       return {
         id: conversation.id,
+        participantIds: orderedParticipants.map(
+          (participant) => participant.userInfo.userId,
+        ),
         participants: orderedParticipants.map(
           (participant) => participant.userInfo.name,
         ),
@@ -181,25 +149,13 @@ export async function convertConvListToMessageRowConvList(
         lastSender: mostRecentMessage?.userInfo.name ?? "",
         lastMessage: mostRecentMessage?.latestMessage.text ?? "",
         updatedAt: mostRecentMessage?.updatedAt ?? 0,
-        unread: Math.floor(Math.random() * 3),
+        unread: 0,
       };
     }),
   );
 
   // Show the most recently active conversations first.
   const sortedRows = rows.sort((a, b) => b.updatedAt - a.updatedAt);
-  console.info("[conversationService] Message rows built.", {
-    rowCount: sortedRows.length,
-    rows: sortedRows.map((row) => ({
-      id: row.id,
-      participantCount: row.participants.length,
-      isStaff: row.isStaff,
-      hasMessage: row.hasMessage,
-      updatedAt: row.updatedAt,
-      unread: row.unread,
-    })),
-    durationMs: Date.now() - startedAt,
-  });
   return sortedRows;
 }
 
@@ -210,13 +166,6 @@ export async function createConversation(
   type: ConversationType,
   channelKind?: "admins" | "team",
 ): Promise<ConversationWithId> {
-  console.info("[conversationService] Creating conversation.", {
-    teamId,
-    type,
-    channelKind: channelKind ?? null,
-    participantCount: participantIds.length,
-    participantIds,
-  });
   const teamMemberIds = await getTeamsUserIds(teamId);
   const teamMemberIdStrings = teamMemberIds.map((id) => id.toString());
   const invalidParticipant = (
@@ -263,13 +212,6 @@ export async function createConversation(
     ...(channelKind ? { channelKind } : {}),
   });
 
-  console.info("[conversationService] Conversation created.", {
-    conversationId,
-    teamId,
-    type,
-    channelKind: channelKind ?? null,
-    participantCount: conversation.participantIds.length,
-  });
   return conversation;
 }
 
@@ -293,18 +235,6 @@ export async function categorizeChannels(
   teamMemberIds: string[],
   adminParticipantIds: string[],
 ): Promise<UserChannels> {
-  console.info("[conversationService] Categorizing user channels.", {
-    userId,
-    conversationCount: conversations.length,
-    teamMemberIds,
-    adminParticipantIds,
-    conversations: conversations.map((conversation) => ({
-      id: conversation.id,
-      type: conversation.type,
-      channelKind: conversation.channelKind ?? null,
-      participantCount: conversation.participantIds.length,
-    })),
-  });
   const groupConversations = conversations.filter(
     (conversation) => conversation.type === "group",
   );
@@ -338,10 +268,6 @@ export async function categorizeChannels(
     adminChannel,
     teamChannel,
   };
-  console.info("[conversationService] Channels categorized.", {
-    adminChannelId: adminChannel?.id ?? null,
-    teamChannelId: teamChannel?.id ?? null,
-  });
   return userChannels;
 }
 
@@ -350,17 +276,18 @@ export async function fetchOrCreateTeamChannelsForUser(
   userId: string,
   teamId: string,
 ): Promise<UserChannels> {
-  console.info("[conversationService] Ensuring team channels.", {
-    userId,
-    teamId,
-  });
   const teamMemberIds = await getTeamsUserIds(teamId);
   if (!teamMemberIds.includes(userId)) {
     throw new Error(`User ${userId} is not an active member of team ${teamId}.`);
   }
 
-  const memberProfiles = await Promise.all(
+  // One member with a missing or unreadable Users doc shouldn't break the whole chat list:
+  // skip them here (they're treated as non-staff).
+  const profileResults = await Promise.allSettled(
     teamMemberIds.map((participantId) => getShortUserInfo(participantId)),
+  );
+  const memberProfiles = profileResults.flatMap((result) =>
+    result.status === "fulfilled" ? [result.value] : [],
   );
   const staffParticipantIds = memberProfiles
     .filter(isUserStaff)
@@ -384,21 +311,11 @@ export async function fetchOrCreateTeamChannelsForUser(
   let userChannels = await loadChannels();
   const channelsToCreate: Promise<ConversationWithId>[] = [];
   if (!userChannels.teamChannel) {
-    console.info("[conversationService] Team channel is missing.", {
-      userId,
-      teamId,
-      participantCount: teamMemberIds.length,
-    });
     channelsToCreate.push(
       createConversation(teamId, teamMemberIds, "group", "team"),
     );
   }
   if (!userChannels.adminChannel) {
-    console.info("[conversationService] Admin channel is missing.", {
-      userId,
-      teamId,
-      participantCount: adminParticipantIds.length,
-    });
     channelsToCreate.push(
       createConversation(teamId, adminParticipantIds, "group", "admins"),
     );
@@ -406,20 +323,9 @@ export async function fetchOrCreateTeamChannelsForUser(
 
   if (channelsToCreate.length > 0) {
     await Promise.all(channelsToCreate);
-    console.info("[conversationService] Missing channels created; reloading.", {
-      userId,
-      teamId,
-      createdCount: channelsToCreate.length,
-    });
     userChannels = await loadChannels();
   }
 
-  console.info("[conversationService] Team channels ready.", {
-    userId,
-    teamId,
-    adminChannelId: userChannels.adminChannel?.id ?? null,
-    teamChannelId: userChannels.teamChannel?.id ?? null,
-  });
   return userChannels;
 }
 
@@ -427,11 +333,6 @@ export async function fetchOrCreateTeamChannelsForUser(
 async function fetchLatestConversationMessage(
   conversationId: string,
 ): Promise<MessageWithId | null> {
-  console.info("[conversationService] Fetching latest channel message.", {
-    conversationId,
-    orderBy: "timeSent desc",
-    limit: 1,
-  });
   const messagesSnapshot = await getDocs(
     query(
       collection(
@@ -446,9 +347,6 @@ async function fetchLatestConversationMessage(
   );
   const latestMessage = messagesSnapshot.docs[0];
   if (!latestMessage) {
-    console.info("[conversationService] No channel messages found.", {
-      conversationId,
-    });
     return null;
   }
 
@@ -461,14 +359,6 @@ async function fetchLatestConversationMessage(
     text: data.text,
     timeSent: data.timeSent.toDate(),
   };
-  console.info("[conversationService] Latest channel message fetched.", {
-    conversationId,
-    messageId: message.id,
-    type: message.type,
-    senderId: message.senderId,
-    timeSent: message.timeSent.toISOString(),
-    textLength: typeof message.text === "string" ? message.text.length : null,
-  });
   return message;
 }
 
@@ -488,15 +378,6 @@ export async function convertUserChannelsToChannels(
     } => entry.conversation !== null,
   );
 
-  console.info(
-    "[conversationService] Converting user conversations to channels.",
-    {
-      channels: channelEntries.map(({ id, conversation }) => ({
-        id,
-        conversationId: conversation.id,
-      })),
-    },
-  );
   const channels = await Promise.all(
     channelEntries.map(async ({ id, conversation }) => {
       const latestMessage = await fetchLatestConversationMessage(
@@ -515,19 +396,9 @@ export async function convertUserChannelsToChannels(
         lastSender: lastSender?.name ?? "",
         lastMessage: latestMessage?.text ?? "",
         updatedAt: latestMessage?.timeSent.getTime() ?? 0,
-        unread: Math.floor(Math.random() * 3),
+        unread: 0,
       };
     }),
   );
-  console.info("[conversationService] Channels converted.", {
-    channelCount: channels.length,
-    channels: channels.map((channel) => ({
-      id: channel.id,
-      hasMessage: channel.hasMessage,
-      hasLastSender: Boolean(channel.lastSender),
-      updatedAt: channel.updatedAt,
-      unread: channel.unread,
-    })),
-  });
   return channels;
 }

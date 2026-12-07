@@ -3,9 +3,10 @@ import { ChannelMessage } from '@/components/chat/ChannelMessage';
 import { ChatRoom } from '@/components/chat/ChatRoom';
 import { ConversationHeader } from '@/components/chat/ConversationHeader';
 import { channelSubtitle, leaveChat, type ChannelParams } from '@/utils/chatNavigation';
-import { isStaffRole, roleLabel } from '@/utils/chatFormat';
+import { roleLabel } from '@/utils/chatFormat';
+import { isUserStaff } from '@/services/teamService';
 
-/** Team channel (Figma 7300): flat rows with names, coach tags and times. */
+/** Flat rows with names, coach tags and times. */
 export default function ChannelScreen() {
   const params = useLocalSearchParams<ChannelParams>();
   const { conversationId, teamName, memberCount } = params;
@@ -14,6 +15,7 @@ export default function ChannelScreen() {
 
   return (
     <ChatRoom
+      key={conversationId}
       conversationId={conversationId}
       variant="channel"
       placeholder={`Message #${name}`}
@@ -27,13 +29,15 @@ export default function ChannelScreen() {
           screenReaderParts={{ title: { label: [`${name} channel`, subtitle.spoken].filter(Boolean).join(', ') } }}
         />
       }
-      renderMessage={(m) => (
+      renderMessage={(m) => {
+        const staff = !!m.senderRole && isUserStaff(m.senderRole);
+        return (
         <ChannelMessage
           key={m.message.id}
           sender={m.senderName}
           isOwn={m.isOwn}
-          role={isStaffRole(m.senderRole) ? roleLabel(m.senderRole) : undefined}
-          avatarTone={isStaffRole(m.senderRole) ? 'brand' : 'light'}
+          role={staff ? roleLabel(m.senderRole) : undefined}
+          avatarTone={staff ? 'brand' : 'light'}
           text={m.message.text}
           time={m.time}
           edited={m.edited}
@@ -41,7 +45,8 @@ export default function ChannelScreen() {
           onLongPress={m.onLongPress}
           actions={m.actions}
         />
-      )}
+        );
+      }}
     />
   );
 }

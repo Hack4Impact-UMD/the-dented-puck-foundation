@@ -4,7 +4,6 @@ import { ConversationHeader } from '@/components/chat/ConversationHeader';
 import { MessageBubble } from '@/components/chat/MessageBubble';
 import { leaveChat, type DirectMessageParams } from '@/utils/chatNavigation';
 
-/** Direct message (Figma 7220): bubbles on both sides */
 export default function DirectMessageScreen() {
   const { conversationId, name, subtitle, tone } = useLocalSearchParams<DirectMessageParams>();
   const title = name || 'Conversation';
@@ -12,11 +11,11 @@ export default function DirectMessageScreen() {
 
   return (
     <ChatRoom
+      key={conversationId}
       conversationId={conversationId}
       variant="dm"
       placeholder={`Message ${title}`}
       fallbackSenderName={name}
-      // No info screen for direct messages yet, so no info button.
       header={<ConversationHeader kind="person" title={title} subtitle={subtitle} avatarTone={avatarTone} onBack={leaveChat} />}
       renderMessage={(m) => (
         <MessageBubble

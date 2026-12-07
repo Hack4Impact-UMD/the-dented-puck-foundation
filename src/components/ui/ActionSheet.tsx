@@ -11,7 +11,6 @@ import {
   type ScreenReaderControlText,
   type ScreenReaderProps,
 } from '@/components/accessibility';
-import { colors } from './tokens';
 
 export type ActionSheetAction = {
   key: string;
@@ -76,6 +75,10 @@ export function ActionSheet({ visible, title, actions, onClose, cancelLabel = 'C
                   index < actions.length - 1 ? 'border-b border-line-dark' : ''
                 }`}
               >
+                {Icon ? <Icon width={24} height={24} /> : null}
+                <Text className={`font-sans text-body ${action.tone === 'danger' ? 'text-danger-dark' : 'text-white'}`}>
+                  {action.label}
+                </Text>
               </Pressable>
             );
           })}

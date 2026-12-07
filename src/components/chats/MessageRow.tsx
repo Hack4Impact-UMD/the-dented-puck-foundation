@@ -4,6 +4,7 @@ import { formatChatTime } from '@/utils/formatChatTime';
 
 export type MessageRowConversation = {
   id: string;
+  participantIds: string[];
   participants: string[];
   isStaff: boolean;
   hasMessage: boolean;
@@ -14,8 +15,10 @@ export type MessageRowConversation = {
 };
 
 // for the chat's avatar logo
-function initials(name: string) {
+function initials(name: string | undefined) {
+  if (!name) return '';
   const words = name.replace(/\./g, '').trim().split(/\s+/);
+  if (!words[0]) return '';
   return (words[0][0] + (words[1]?.[0] ?? '')).toUpperCase();
 }
 

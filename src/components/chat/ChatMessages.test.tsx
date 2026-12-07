@@ -67,6 +67,13 @@ describe('MessageBubble', () => {
     await fireEvent(screen.getByLabelText('You: Hi, 6:12 PM'), 'longPress');
     expect(onLongPress).toHaveBeenCalled();
   });
+
+  it('provides a keyboard-focusable action button', async () => {
+    const onLongPress = jest.fn();
+    await render(<MessageBubble text="Hi" time="6:12 PM" direction="outgoing" onLongPress={onLongPress} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Message actions' }));
+    expect(onLongPress).toHaveBeenCalled();
+  });
 });
 
 describe('ChannelMessage', () => {
@@ -84,5 +91,20 @@ describe('ChannelMessage', () => {
   it('shows "Message deleted"', async () => {
     await render(<ChannelMessage sender="Coach Riley" text="" time="8:10 PM" deleted />);
     expect(screen.getByText('Message deleted')).toBeTruthy();
+  });
+
+  it('provides a keyboard-focusable action button for your own messages', async () => {
+    const onLongPress = jest.fn();
+    await render(
+      <ChannelMessage
+        sender="Nitara"
+        isOwn
+        text="On my way"
+        time="8:12 PM"
+        onLongPress={onLongPress}
+      />,
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Message actions' }));
+    expect(onLongPress).toHaveBeenCalled();
   });
 });

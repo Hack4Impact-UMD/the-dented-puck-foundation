@@ -41,7 +41,7 @@ function MemberSection({ title, members, tone }: { title: string; members: Short
   );
 }
 
-/** Channel info (Figma 7310): channel name, notification settings and the members. */
+/** channel name, notification settings and the members. */
 export default function ChannelInfoScreen() {
   const params = useLocalSearchParams<ChannelParams>();
   const { conversationId, teamId, teamName, memberCount } = params;

@@ -1,4 +1,4 @@
-import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -13,8 +13,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import NewMessageIcon from "@/assets/icons/new_message.svg";
 
-import { router } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
+import { router, useFocusEffect } from "expo-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import TeamDropdown, { type TeamOption } from "@/components/chats/TeamDropdown";
 import MessageRow, {
@@ -264,6 +264,15 @@ export default function ChatsScreen() {
     },
   });
 
+  const queryClient = useQueryClient();
+  useFocusEffect(
+    useCallback(() => {
+      for (const key of ["chatTeams", "chatChannels", "chatConversations"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    }, [queryClient]),
+  );
+
   const { data: channels = [],
     isLoading: isChannelsLoading,
     isFetching: isChannelsFetching,
@@ -313,7 +322,6 @@ export default function ChatsScreen() {
         setIsProfileLoading(false);
         return;
       }
-      console.log("Chats current user UID:", uid);
       try {
         const userProfile = await getProfile(uid);
         if (!userProfile.role) {
@@ -343,7 +351,9 @@ export default function ChatsScreen() {
     isTeamsLoading ||
     isConvLoading ||
     isChannelsLoading ||
-    isChannelsFetching;
+    // Refetches (e.g. reopening Chats) update the list in place; only block the screen
+    // while there are no channels to show yet.
+    (isChannelsFetching && channels.length === 0);
 
   const emptyState = (message: string) =>
     LOADING ? (
@@ -480,11 +490,11 @@ export default function ChatsScreen() {
           renderItem={({ item }) => {
             // Only the other people: the row and the chat header leave out the current user.
             const others = item.participants.filter(
-              (name) => name !== profile?.name,
+              (_, index) => item.participantIds[index] !== profile?.userId,
             );
             const conversation = {
               ...item,
-              participants: others.length ? others : item.participants,
+              participants: others,
             };
             return (
               <MessageRow

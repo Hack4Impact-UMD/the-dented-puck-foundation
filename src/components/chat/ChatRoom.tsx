@@ -21,13 +21,11 @@ import type { MessageAction } from './messageParts';
 export type ChatRoomMessageProps = {
   message: MessageWithId;
   isOwn: boolean;
-  /** "Coach Riley", your own username, or "Team member" when the name can't be looked up. */
   senderName: string;
   senderRole?: Role;
   time: string;
   edited: boolean;
   deleted: boolean;
-  /** Your own, not-deleted messages only. */
   onLongPress?: () => void;
   actions?: MessageAction[];
 };
