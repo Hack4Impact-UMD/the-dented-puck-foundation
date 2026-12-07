@@ -1,7 +1,6 @@
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Pressable,
   ScrollView,
@@ -24,6 +23,7 @@ import { formatChatTime } from "@/utils/formatChatTime";
 import type { Channel, Role } from "@/types";
 import { getProfile } from "@/services/profileService";
 import { auth } from "@/firebase";
+import { withTimeout } from "@/utils/withTimeout";
 import {
   fetchTeamOptions,
   getUsersTeams,
@@ -37,6 +37,13 @@ import {
 
 // PLACEHOLDER until chats are fetched
 const LOADING = false;
+
+// Retry a failed profile load once before showing the error.
+const CHAT_QUERY_RETRIES = 1;
+
+// A Firestore read that hasn't answered by now is treated as hung, so the
+// screen shows an error (and retries) instead of "Loading..." forever.
+const PROFILE_LOAD_TIMEOUT_MS = 15_000;
 
 // newest conversation first
 const byMostRecent = (a: { updatedAt: number }, b: { updatedAt: number }) =>
@@ -217,10 +224,38 @@ export default function ChatsScreen() {
   const headerRef = useRef<ComponentRef<typeof View>>(null);
   const [headerBottom, setHeaderBottom] = useState(0);
 
-  const [profile, setProfile] = useState<{ userId: string; role: Role } | null>(
-    null,
-  );
-  const [isProfileLoading, setIsProfileLoading] = useState(true);
+  const uid = auth.currentUser?.uid;
+
+  useEffect(() => {
+    if (!uid) {
+      router.replace("/auth/login");
+    }
+  }, [uid]);
+
+  const {
+    data: profile = null,
+    isLoading: isProfileLoading,
+    isError: isProfileError,
+    error: profileError,
+  } = useQuery<{ userId: string; role: Role }>({
+    queryKey: ["chatProfile", uid],
+    enabled: uid !== undefined,
+    retry: CHAT_QUERY_RETRIES,
+    queryFn: async () => {
+      if (!uid) {
+        throw new Error("You need to sign in to see chats.");
+      }
+      const userProfile = await withTimeout(
+        getProfile(uid),
+        PROFILE_LOAD_TIMEOUT_MS,
+        "Couldn't reach the server. Check your connection and try again.",
+      );
+      if (!userProfile.role) {
+        throw new Error("Your Firestore profile is missing a role.");
+      }
+      return { userId: uid, role: userProfile.role };
+    },
+  });
 
   const {
     data: teams = [],
@@ -304,34 +339,10 @@ export default function ChatsScreen() {
   }, [isChannelsError, channelsError]);
 
   useEffect(() => {
-    const loadUserProfile = async () => {
-      // check if there is a user currently logged in
-      const uid = auth.currentUser?.uid;
-      if (!uid) {
-        router.replace("/auth/login");
-        setIsProfileLoading(false);
-        return;
-      }
-      console.log("Chats current user UID:", uid);
-      try {
-        const userProfile = await getProfile(uid);
-        if (!userProfile.role) {
-          throw new Error("Your Firestore profile is missing a role.");
-        }
-        setProfile({ userId: uid, role: userProfile.role });
-      } catch (error) {
-        console.error("Failed to load user profile:", error);
-        Alert.alert(
-          "Unable to load profile",
-          error instanceof Error ? error.message : "Please try again.",
-        );
-      } finally {
-        setIsProfileLoading(false);
-      }
-    };
-
-    void loadUserProfile();
-  }, []);
+    if (isProfileError && profileError) {
+      console.error("Chat profile query failed:", profileError);
+    }
+  }, [isProfileError, profileError]);
 
   const isPageLoading =
     isProfileLoading ||
@@ -436,6 +447,8 @@ export default function ChatsScreen() {
             Loading...
           </Text>
         </View>
+      ) : isProfileError ? (
+        <FetchErrorState title="Unable to load your profile" error={profileError} />
       ) : isTeamsError ? (
         <FetchErrorState title="Unable to load teams" error={teamsError} />
       ) : section === "channels" && isChannelsError ? (
