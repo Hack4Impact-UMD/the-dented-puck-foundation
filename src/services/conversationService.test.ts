@@ -19,6 +19,7 @@ import {
   fetchOrCreateTeamChannelsForUser,
   getUnreadMessageCount,
   getUnreadMessageCountForTeam,
+  getUnreadMessageCountsForConversations,
   markConversationRead,
 } from "./conversationService";
 
@@ -519,5 +520,17 @@ describe("getUnreadMessageCountForTeam", () => {
 
   it("adds unread counts across group and direct conversations for the team", async () => {
     await expect(getUnreadMessageCountForTeam(teamId)).resolves.toBe(3);
+  });
+
+  it("returns unread counts with each displayed conversation's type", async () => {
+    await expect(
+      getUnreadMessageCountsForConversations([
+        { id: "group-1", type: "group" },
+        { id: "dm-1", type: "dm" },
+      ]),
+    ).resolves.toEqual([
+      { conversationId: "group-1", type: "group", unread: 2 },
+      { conversationId: "dm-1", type: "dm", unread: 1 },
+    ]);
   });
 });

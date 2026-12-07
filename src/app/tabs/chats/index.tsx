@@ -33,7 +33,9 @@ import {
   convertUserChannelsToChannels,
   fetchOrCreateTeamChannelsForUser,
   fetchConversationsForUserAndTeam,
+  getUnreadMessageCountsForConversations,
   getUnreadMessageCountForTeam,
+  type ConversationUnreadCount,
 } from "@/services/conversationService";
 
 // PLACEHOLDER until chats are fetched
@@ -224,11 +226,11 @@ export default function ChatsScreen() {
   const [isProfileLoading, setIsProfileLoading] = useState(true);
 
   const {
-    data: teams = [],
+    data: teamOptions = [],
     isLoading: isTeamsLoading,
     isError: isTeamsError,
     error: teamsError,
-  } = useQuery<TeamOption[]>({
+  } = useQuery<Omit<TeamOption, "unread">[]>({
     queryKey: ["chatTeams", profile?.userId],
     enabled: profile !== null,
     queryFn: async () => {
@@ -237,23 +239,19 @@ export default function ChatsScreen() {
       }
 
       const teamIds = await getUsersTeams(profile.userId);
-      const options = await fetchTeamOptions(teamIds, profile.role);
-      return Promise.all(
-        options.map(async (option) => ({
-          ...option,
-          unread: await getUnreadMessageCountForTeam(option.teamId),
-        })),
-      );
+      return fetchTeamOptions(teamIds, profile.role);
     },
   });
 
   const team =
-    teams.find((option) => option.id === selectedTeamId) ?? teams[0];
+    teamOptions.find((option) => option.id === selectedTeamId) ?? teamOptions[0];
 
-  const { data: conversations = [],
+  const {
+    data: conversationsData,
     isLoading: isConvLoading,
     isError: isConvError,
-    error: conversationsError, } = useQuery<MessageRowConversation[]>({
+    error: conversationsError,
+  } = useQuery<MessageRowConversation[]>({
     queryKey: ["chatConversations", profile?.userId, team?.teamId],
     enabled: profile !== null && team !== undefined,
     queryFn: async () => {
@@ -269,12 +267,15 @@ export default function ChatsScreen() {
       return convertConvListToMessageRowConvList(conversationList);
     },
   });
+  const conversations = conversationsData ?? [];
 
-  const { data: channels = [],
+  const {
+    data: channelsData,
     isLoading: isChannelsLoading,
     isFetching: isChannelsFetching,
     isError: isChannelsError,
-    error: channelsError, } = useQuery<Channel[]>({
+    error: channelsError,
+  } = useQuery<Channel[]>({
     queryKey: ["chatChannels", profile?.userId, team?.teamId],
     enabled: profile !== null && team !== undefined,
     queryFn: async () => {
@@ -291,6 +292,101 @@ export default function ChatsScreen() {
       );
     },
   });
+  const channels = channelsData ?? [];
+
+  const displayedConversationRefs = [
+    ...channels.map(({ conversationId }) => ({
+      id: conversationId,
+      type: "group" as const,
+    })),
+    ...conversations.map(({ id }) => ({ id, type: "dm" as const })),
+  ];
+  const {
+    data: unreadConversationCounts = [],
+    isLoading: isUnreadCountsLoading,
+    isFetching: isUnreadCountsFetching,
+    isError: isUnreadCountsError,
+    error: unreadCountsError,
+  } = useQuery<ConversationUnreadCount[]>({
+    queryKey: [
+      "chatUnreadCounts",
+      profile?.userId,
+      team?.teamId,
+      displayedConversationRefs,
+    ],
+    enabled:
+      profile !== null &&
+      team !== undefined &&
+      channelsData !== undefined &&
+      conversationsData !== undefined,
+    queryFn: () =>
+      getUnreadMessageCountsForConversations(displayedConversationRefs),
+  });
+
+  const {
+    data: otherTeamUnreadCounts = [],
+    isLoading: isOtherTeamUnreadLoading,
+    isFetching: isOtherTeamUnreadFetching,
+    isError: isOtherTeamUnreadError,
+    error: otherTeamUnreadError,
+  } = useQuery<{ teamId: string; unread: number }[]>({
+    queryKey: [
+      "chatOtherTeamUnreadCounts",
+      profile?.userId,
+      team?.teamId,
+      teamOptions.map(({ teamId }) => teamId),
+    ],
+    enabled: profile !== null && team !== undefined && !isTeamsLoading,
+    queryFn: async () => {
+      if (!team) {
+        throw new Error("A selected team is required.");
+      }
+
+      return Promise.all(
+        teamOptions
+          .filter((option) => option.teamId !== team.teamId)
+          .map(async (option) => ({
+            teamId: option.teamId,
+            unread: await getUnreadMessageCountForTeam(option.teamId),
+          })),
+      );
+    },
+  });
+
+  const unreadByConversationId = new Map(
+    unreadConversationCounts.map(({ conversationId, unread }) => [
+      conversationId,
+      unread,
+    ]),
+  );
+  const displayedChannels = channels.map((channel) => ({
+    ...channel,
+    unread: unreadByConversationId.get(channel.conversationId) ?? 0,
+  }));
+  const displayedConversations = conversations.map((conversation) => ({
+    ...conversation,
+    unread: unreadByConversationId.get(conversation.id) ?? 0,
+  }));
+  const channelUnreadCount = unreadConversationCounts
+    .filter(({ type }) => type === "group")
+    .reduce((total, { unread }) => total + unread, 0);
+  const messageUnreadCount = unreadConversationCounts
+    .filter(({ type }) => type === "dm")
+    .reduce((total, { unread }) => total + unread, 0);
+  const selectedTeamUnreadCount = unreadConversationCounts.reduce(
+    (total, { unread }) => total + unread,
+    0,
+  );
+  const otherTeamUnreadById = new Map(
+    otherTeamUnreadCounts.map(({ teamId, unread }) => [teamId, unread]),
+  );
+  const teams: TeamOption[] = teamOptions.map((option) => ({
+    ...option,
+    unread:
+      option.teamId === team?.teamId
+        ? selectedTeamUnreadCount
+        : (otherTeamUnreadById.get(option.teamId) ?? 0),
+  }));
 
   useEffect(() => {
     if (isTeamsError && teamsError) {
@@ -309,6 +405,21 @@ export default function ChatsScreen() {
       console.error("Chat channels query failed:", channelsError);
     }
   }, [isChannelsError, channelsError]);
+
+  useEffect(() => {
+    if (isUnreadCountsError && unreadCountsError) {
+      console.error("Chat unread counts query failed:", unreadCountsError);
+    }
+  }, [isUnreadCountsError, unreadCountsError]);
+
+  useEffect(() => {
+    if (isOtherTeamUnreadError && otherTeamUnreadError) {
+      console.error(
+        "Other team unread counts query failed:",
+        otherTeamUnreadError,
+      );
+    }
+  }, [isOtherTeamUnreadError, otherTeamUnreadError]);
 
   useEffect(() => {
     const loadUserProfile = async () => {
@@ -345,7 +456,11 @@ export default function ChatsScreen() {
     isTeamsLoading ||
     isConvLoading ||
     isChannelsLoading ||
-    isChannelsFetching;
+    isChannelsFetching ||
+    isUnreadCountsLoading ||
+    isUnreadCountsFetching ||
+    isOtherTeamUnreadLoading ||
+    isOtherTeamUnreadFetching;
 
   const emptyState = (message: string) =>
     LOADING ? (
@@ -427,15 +542,12 @@ export default function ChatsScreen() {
         <SectionTab
           label="Channels"
           active={section === "channels"}
-          unread={channels.reduce((total, channel) => total + channel.unread, 0)}
+          unread={channelUnreadCount}
           onPress={() => setSection("channels")}
         />
         <SectionTab
           label="Messages"
-          unread={conversations.reduce(
-            (total, conversation) => total + conversation.unread,
-            0,
-          )}
+          unread={messageUnreadCount}
           active={section === "messages"}
           onPress={() => setSection("messages")}
         />
@@ -449,6 +561,16 @@ export default function ChatsScreen() {
         </View>
       ) : isTeamsError ? (
         <FetchErrorState title="Unable to load teams" error={teamsError} />
+      ) : isOtherTeamUnreadError ? (
+        <FetchErrorState
+          title="Unable to load team unread counts"
+          error={otherTeamUnreadError}
+        />
+      ) : isUnreadCountsError ? (
+        <FetchErrorState
+          title="Unable to load unread message counts"
+          error={unreadCountsError}
+        />
       ) : section === "channels" && isChannelsError ? (
         <FetchErrorState title="Unable to load channels" error={channelsError} />
       ) : section === "messages" && isConvError ? (
@@ -460,7 +582,7 @@ export default function ChatsScreen() {
         <NoTeamState />
       ) : section === "channels" ? (
         <FlatList
-          data={LOADING ? [] : channels}
+          data={LOADING ? [] : displayedChannels}
           keyExtractor={(c) => c.id}
           renderItem={({ item }) => <ChannelCard channel={item} />}
           contentContainerClassName="gap-3 p-5"
@@ -468,7 +590,7 @@ export default function ChatsScreen() {
         />
       ) : (
         <FlatList
-          data={LOADING ? [] : conversations}
+          data={LOADING ? [] : displayedConversations}
           keyExtractor={(c) => c.id}
           renderItem={({ item }) => <MessageRow conversation={item} />}
           contentContainerClassName="px-5 pb-5"
