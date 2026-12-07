@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 
@@ -21,7 +22,7 @@ function initials(name: string) {
 }
 
 // display the rows of messages under "Messages" section tab
-export default function MessageRow({ conversation }: { conversation: MessageRowConversation }) {
+function MessageRow({ conversation }: { conversation: MessageRowConversation }) {
   const {
     participants,
     isStaff,
@@ -96,3 +97,5 @@ export default function MessageRow({ conversation }: { conversation: MessageRowC
     </Pressable>
   );
 }
+
+export default memo(MessageRow);

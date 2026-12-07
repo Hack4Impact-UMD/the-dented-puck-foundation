@@ -142,11 +142,12 @@ export function subscribeToConversationsForUserAndTeam(
   onConversations: (conversations: ConversationWithId[]) => void,
   onError: (error: Error) => void,
 ): Unsubscribe {
+  const teamIdVariants = firestoreIdVariants(teamId);
   const snapshotsByTeamId = new Map<
     string | number,
     Map<string, QueryDocumentSnapshot>
   >();
-  const unsubscribes = firestoreIdVariants(teamId).map((firestoreTeamId) =>
+  const unsubscribes = teamIdVariants.map((firestoreTeamId) =>
     onSnapshot(
       query(
         collection(db, "Conversations"),
@@ -159,6 +160,8 @@ export function subscribeToConversationsForUserAndTeam(
           firestoreTeamId,
           new Map(snapshot.docs.map((conversation) => [conversation.id, conversation])),
         );
+        if (snapshotsByTeamId.size !== teamIdVariants.length) return;
+
         const documentsById = new Map(
           [...snapshotsByTeamId.values()].flatMap((snapshot) => [
             ...snapshot.entries(),

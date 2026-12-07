@@ -42,6 +42,7 @@ import {
   convertUserChannelsToChannels,
   fetchOrCreateTeamChannelsForUser,
   fetchConversationsForUserAndTeam,
+  getUnreadMessageCount,
   getUnreadMessageCountsForConversations,
   getUnreadMessageCountForTeam,
   subscribeToConversationsForUserAndTeam,
@@ -56,6 +57,21 @@ const EMPTY_CONVERSATIONS: MessageRowConversation[] = [];
 // newest conversation first
 const byMostRecent = (a: { updatedAt: number }, b: { updatedAt: number }) =>
   b.updatedAt - a.updatedAt;
+
+function sameMessageRow(
+  previous: MessageRowConversation,
+  next: MessageRowConversation,
+) {
+  return (
+    previous.participants === next.participants &&
+    previous.isStaff === next.isStaff &&
+    previous.hasMessage === next.hasMessage &&
+    previous.lastSender === next.lastSender &&
+    previous.lastMessage === next.lastMessage &&
+    previous.updatedAt === next.updatedAt &&
+    previous.unread === next.unread
+  );
+}
 
 type Section = "channels" | "messages";
 
@@ -342,7 +358,7 @@ export default function ChatsScreen() {
       "chatUnreadCounts",
       profile?.userId,
       team?.teamId,
-      displayedConversationRefs,
+      conversationRefsKey,
     ],
     enabled:
       profile !== null &&
@@ -464,7 +480,7 @@ export default function ChatsScreen() {
                   )
                 : null;
 
-              return {
+              const row = {
                 id: conversation.id,
                 participants,
                 isStaff: sender ? isUserStaff(sender) : false,
@@ -476,13 +492,25 @@ export default function ChatsScreen() {
                 updatedAt: conversation.lastMessageAt?.getTime() ?? 0,
                 unread: previous?.unread ?? 0,
               };
+              return previous && sameMessageRow(previous, row)
+                ? previous
+                : row;
             }),
           );
           if (active && sequence === updateSequence) {
-            queryClient.setQueryData(
-              ["chatConversations", profile.userId, team.teamId],
-              rows,
-            );
+            const sortedRows = rows.sort(byMostRecent);
+            const currentRows = queryClient.getQueryData<
+              MessageRowConversation[]
+            >(["chatConversations", profile.userId, team.teamId]);
+            if (
+              currentRows?.length !== sortedRows.length ||
+              !currentRows?.every((row, index) => row === sortedRows[index])
+            ) {
+              queryClient.setQueryData(
+                ["chatConversations", profile.userId, team.teamId],
+                sortedRows,
+              );
+            }
           }
         } catch (error) {
           if (!active) return;
@@ -516,6 +544,12 @@ export default function ChatsScreen() {
       id: string;
       type: "dm" | "group";
     }[];
+    const unreadCountsQueryKey = [
+      "chatUnreadCounts",
+      profile.userId,
+      team.teamId,
+      conversationRefsKey,
+    ] as const;
 
     for (const { id, type } of refs) {
       let isInitialSnapshot = true;
@@ -570,13 +604,31 @@ export default function ChatsScreen() {
             }
 
             if (!isInitialSnapshot) {
-              void queryClient.invalidateQueries({
-                queryKey: [
-                  "chatUnreadCounts",
-                  profile.userId,
-                  team.teamId,
-                ],
-              });
+              const unread = await getUnreadMessageCount(id);
+              if (!active || sequence !== updateSequence) return;
+              const currentCounts =
+                queryClient.getQueryData<ConversationUnreadCount[]>(
+                  unreadCountsQueryKey,
+                );
+              if (currentCounts) {
+                const nextCounts = currentCounts.map((count) =>
+                  count.conversationId === id ? { ...count, unread } : count,
+                );
+                if (
+                  nextCounts.some(
+                    (count, index) => count !== currentCounts[index],
+                  )
+                ) {
+                  queryClient.setQueryData(
+                    unreadCountsQueryKey,
+                    nextCounts,
+                  );
+                }
+              } else {
+                void queryClient.invalidateQueries({
+                  queryKey: unreadCountsQueryKey,
+                });
+              }
             }
             isInitialSnapshot = false;
           } catch (error) {

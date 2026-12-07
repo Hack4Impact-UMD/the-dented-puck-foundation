@@ -203,6 +203,8 @@ describe("subscribeToConversationsForUserAndTeam", () => {
         },
       ],
     });
+    expect(onConversations).not.toHaveBeenCalled();
+
     numericTeamSnapshot({ docs: [] });
     expect(onConversations).toHaveBeenLastCalledWith([
       expect.objectContaining({ id: "string-team-dm" }),
