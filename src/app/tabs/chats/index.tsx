@@ -58,6 +58,7 @@ const EMPTY_CONVERSATIONS: MessageRowConversation[] = [];
 const byMostRecent = (a: { updatedAt: number }, b: { updatedAt: number }) =>
   b.updatedAt - a.updatedAt;
 
+// Preserve list-item references when a snapshot does not change visible row data.
 function sameMessageRow(
   previous: MessageRowConversation,
   next: MessageRowConversation,
@@ -433,6 +434,7 @@ export default function ChatsScreen() {
         : (otherTeamUnreadById.get(option.teamId) ?? 0),
   }));
 
+  // Keep the DM list in sync with conversation metadata without replacing unchanged rows.
   useEffect(() => {
     if (!profile || !team) return;
 
@@ -535,6 +537,7 @@ export default function ChatsScreen() {
     };
   }, [liveContextKey, profile, queryClient, team]);
 
+  // Subscribe to each visible conversation so previews and unread counts update independently.
   useEffect(() => {
     if (!profile || !team || !hasLoadedConversationLists) return;
 
@@ -663,6 +666,7 @@ export default function ChatsScreen() {
     team,
   ]);
 
+  // Surface background query failures in the console for easier diagnosis.
   useEffect(() => {
     if (isTeamsError && teamsError) {
       console.error("Chat teams query failed:", teamsError);
@@ -696,9 +700,9 @@ export default function ChatsScreen() {
     }
   }, [isOtherTeamUnreadError, otherTeamUnreadError]);
 
+  // Resolve the signed-in user before the chat queries become active.
   useEffect(() => {
     const loadUserProfile = async () => {
-      // check if there is a user currently logged in
       const uid = auth.currentUser?.uid;
       if (!uid) {
         router.replace("/auth/login");
