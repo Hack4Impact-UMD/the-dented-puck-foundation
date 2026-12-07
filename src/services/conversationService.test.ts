@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDocs,
+  onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
@@ -10,6 +11,7 @@ import {
 } from "firebase/firestore";
 import { auth } from "@/firebase";
 import {
+  firestoreIdVariants,
   getShortUserInfo,
   isUserInTeam,
   getTeamsUserIds,
@@ -25,6 +27,7 @@ import {
   getUnreadMessageCountForTeam,
   getUnreadMessageCountsForConversations,
   markConversationRead,
+  subscribeToConversationsForUserAndTeam,
 } from "./conversationService";
 import { createNotification } from "@/services/notificationService";
 
@@ -39,6 +42,7 @@ jest.mock("firebase/firestore", () => ({
   collection: jest.fn(() => ({})),
   doc: jest.fn(),
   getDocs: jest.fn(),
+  onSnapshot: jest.fn(),
   limit: jest.fn(),
   orderBy: jest.fn(),
   query: jest.fn(),
@@ -114,6 +118,120 @@ function conversationDocument(
     }),
   };
 }
+
+describe("subscribeToConversationsForUserAndTeam", () => {
+  beforeEach(() => jest.clearAllMocks());
+  afterEach(() =>
+    (firestoreIdVariants as jest.Mock).mockImplementation((id: string) => [id]),
+  );
+
+  it("maps live conversation snapshots and returns the listener cleanup", () => {
+    const unsubscribe = jest.fn();
+    const onConversations = jest.fn();
+    const onError = jest.fn();
+    (onSnapshot as jest.Mock).mockReturnValue(unsubscribe);
+
+    const stopListening = subscribeToConversationsForUserAndTeam(
+      staffId,
+      teamId,
+      "dm",
+      onConversations,
+      onError,
+    );
+    const onSnapshotUpdate = (onSnapshot as jest.Mock).mock.calls[0][1];
+    onSnapshotUpdate({
+      docs: [
+        {
+          id: "dm-1",
+          data: () => ({
+            teamId,
+            type: "dm",
+            participantIds: [staffId, playerId],
+            createdAt: new Date(0),
+            lastMessageAt: new Date(1),
+            lastMessageSenderId: playerId,
+            lastMessageText: "Hi",
+          }),
+        },
+      ],
+    });
+
+    expect(onConversations).toHaveBeenCalledWith([
+      {
+        id: "dm-1",
+        teamId,
+        type: "dm",
+        participantIds: [staffId, playerId],
+        lastMessageAt: new Date(1),
+        lastMessageSenderId: playerId,
+        lastMessageText: "Hi",
+        createdAt: new Date(0),
+      },
+    ]);
+    stopListening();
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+
+  it("merges live snapshots for string and numeric team IDs", () => {
+    const unsubscribe = jest.fn();
+    const onConversations = jest.fn();
+    const onError = jest.fn();
+    (firestoreIdVariants as jest.Mock).mockReturnValue(["208", 208]);
+    (onSnapshot as jest.Mock).mockReturnValue(unsubscribe);
+
+    subscribeToConversationsForUserAndTeam(
+      staffId,
+      "208",
+      "dm",
+      onConversations,
+      onError,
+    );
+
+    const stringTeamSnapshot = (onSnapshot as jest.Mock).mock.calls[0][1];
+    const numericTeamSnapshot = (onSnapshot as jest.Mock).mock.calls[1][1];
+    stringTeamSnapshot({
+      docs: [
+        {
+          id: "string-team-dm",
+          data: () => ({
+            teamId: "208",
+            type: "dm",
+            participantIds: [staffId, playerId],
+            createdAt: new Date(0),
+            lastMessageText: "String team message",
+          }),
+        },
+      ],
+    });
+    numericTeamSnapshot({ docs: [] });
+    expect(onConversations).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: "string-team-dm" }),
+    ]);
+
+    numericTeamSnapshot({
+      docs: [
+        {
+          id: "numeric-team-dm",
+          data: () => ({
+            teamId: 208,
+            type: "dm",
+            participantIds: [staffId, playerId],
+            createdAt: new Date(0),
+            lastMessageText: "Numeric team message",
+          }),
+        },
+      ],
+    });
+
+    expect(onConversations).toHaveBeenLastCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "string-team-dm" }),
+        expect.objectContaining({ id: "numeric-team-dm" }),
+      ]),
+    );
+    expect(onError).not.toHaveBeenCalled();
+  });
+});
 
 describe("adding a user to a group conversation", () => {
   beforeEach(() => {

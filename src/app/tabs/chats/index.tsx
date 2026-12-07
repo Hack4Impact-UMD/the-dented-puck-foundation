@@ -1,4 +1,10 @@
-import { type ComponentRef, useEffect, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,20 +20,23 @@ import { Ionicons } from "@react-native-vector-icons/ionicons";
 import NewMessageIcon from "@/assets/icons/new_message.svg";
 
 import { router } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import TeamDropdown, { type TeamOption } from "@/components/chats/TeamDropdown";
 import MessageRow, {
   type MessageRowConversation,
 } from "@/components/chats/MessageRow";
 import { formatChatTime } from "@/utils/formatChatTime";
-import type { Channel, Role } from "@/types";
+import type { Channel, Role, ShortUserInfo } from "@/types";
 import { getProfile } from "@/services/profileService";
 import { auth } from "@/firebase";
 import {
+  getShortUserInfo,
   fetchTeamOptions,
   getUsersTeams,
+  isUserStaff,
 } from "@/services/teamService";
+import { subscribeToLatestMessage } from "@/services/messageService";
 import {
   convertConvListToMessageRowConvList,
   convertUserChannelsToChannels,
@@ -35,11 +44,14 @@ import {
   fetchConversationsForUserAndTeam,
   getUnreadMessageCountsForConversations,
   getUnreadMessageCountForTeam,
+  subscribeToConversationsForUserAndTeam,
   type ConversationUnreadCount,
 } from "@/services/conversationService";
 
 // PLACEHOLDER until chats are fetched
 const LOADING = false;
+const EMPTY_CHANNELS: Channel[] = [];
+const EMPTY_CONVERSATIONS: MessageRowConversation[] = [];
 
 // newest conversation first
 const byMostRecent = (a: { updatedAt: number }, b: { updatedAt: number }) =>
@@ -213,6 +225,7 @@ function FetchErrorState({
 
 // chat screen
 export default function ChatsScreen() {
+  const queryClient = useQueryClient();
   const [section, setSection] = useState<Section>("channels");
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [selectedTeamId, setSelectedTeamId] = useState<string | undefined>();
@@ -224,6 +237,10 @@ export default function ChatsScreen() {
     null,
   );
   const [isProfileLoading, setIsProfileLoading] = useState(true);
+  const [liveErrorState, setLiveErrorState] = useState<{
+    contextKey: string;
+    error: Error;
+  } | null>(null);
 
   const {
     data: teamOptions = [],
@@ -267,12 +284,11 @@ export default function ChatsScreen() {
       return convertConvListToMessageRowConvList(conversationList);
     },
   });
-  const conversations = conversationsData ?? [];
+  const conversations = conversationsData ?? EMPTY_CONVERSATIONS;
 
   const {
     data: channelsData,
     isLoading: isChannelsLoading,
-    isFetching: isChannelsFetching,
     isError: isChannelsError,
     error: channelsError,
   } = useQuery<Channel[]>({
@@ -292,19 +308,33 @@ export default function ChatsScreen() {
       );
     },
   });
-  const channels = channelsData ?? [];
+  const channels = channelsData ?? EMPTY_CHANNELS;
+  const liveContextKey = `${profile?.userId ?? ""}:${team?.teamId ?? ""}`;
+  const liveError =
+    liveErrorState?.contextKey === liveContextKey
+      ? liveErrorState.error
+      : null;
 
-  const displayedConversationRefs = [
-    ...channels.map(({ conversationId }) => ({
-      id: conversationId,
-      type: "group" as const,
-    })),
-    ...conversations.map(({ id }) => ({ id, type: "dm" as const })),
-  ];
+  const displayedConversationRefs = useMemo(
+    () => [
+      ...channels.map(({ conversationId }) => ({
+        id: conversationId,
+        type: "group" as const,
+      })),
+      ...conversations.map(({ id }) => ({ id, type: "dm" as const })),
+    ],
+    [channels, conversations],
+  );
+  const conversationRefsKey = JSON.stringify(
+    [...displayedConversationRefs].sort(
+      (a, b) => a.id.localeCompare(b.id) || a.type.localeCompare(b.type),
+    ),
+  );
+  const hasLoadedConversationLists =
+    channelsData !== undefined && conversationsData !== undefined;
   const {
     data: unreadConversationCounts = [],
     isLoading: isUnreadCountsLoading,
-    isFetching: isUnreadCountsFetching,
     isError: isUnreadCountsError,
     error: unreadCountsError,
   } = useQuery<ConversationUnreadCount[]>({
@@ -326,7 +356,6 @@ export default function ChatsScreen() {
   const {
     data: otherTeamUnreadCounts = [],
     isLoading: isOtherTeamUnreadLoading,
-    isFetching: isOtherTeamUnreadFetching,
     isError: isOtherTeamUnreadError,
     error: otherTeamUnreadError,
   } = useQuery<{ teamId: string; unread: number }[]>({
@@ -387,6 +416,200 @@ export default function ChatsScreen() {
         ? selectedTeamUnreadCount
         : (otherTeamUnreadById.get(option.teamId) ?? 0),
   }));
+
+  useEffect(() => {
+    if (!profile || !team) return;
+
+    let active = true;
+    let updateSequence = 0;
+    const userProfiles = new Map<string, ShortUserInfo>();
+    const getCachedUserProfile = async (userId: string) => {
+      const cachedProfile = userProfiles.get(userId);
+      if (cachedProfile) return cachedProfile;
+      const userProfile = await getShortUserInfo(userId);
+      userProfiles.set(userId, userProfile);
+      return userProfile;
+    };
+    const unsubscribe = subscribeToConversationsForUserAndTeam(
+      profile.userId,
+      team.teamId,
+      "dm",
+      async (conversationList) => {
+        const sequence = ++updateSequence;
+        try {
+          const previousRows = new Map(
+            (
+              queryClient.getQueryData<MessageRowConversation[]>([
+                "chatConversations",
+                profile.userId,
+                team.teamId,
+              ]) ?? []
+            ).map((row) => [row.id, row]),
+          );
+          const rows = await Promise.all(
+            conversationList.map(async (conversation) => {
+              const previous = previousRows.get(conversation.id);
+              const participants =
+                previous?.participants ??
+                (
+                  await Promise.all(
+                    conversation.participantIds.map(getCachedUserProfile),
+                  )
+                )
+                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .map((participant) => participant.name);
+              const sender = conversation.lastMessageSenderId
+                ? await getCachedUserProfile(
+                    conversation.lastMessageSenderId,
+                  )
+                : null;
+
+              return {
+                id: conversation.id,
+                participants,
+                isStaff: sender ? isUserStaff(sender) : false,
+                hasMessage:
+                  conversation.lastMessageAt !== null &&
+                  conversation.lastMessageSenderId !== null,
+                lastSender: sender?.name ?? "",
+                lastMessage: conversation.lastMessageText ?? "",
+                updatedAt: conversation.lastMessageAt?.getTime() ?? 0,
+                unread: previous?.unread ?? 0,
+              };
+            }),
+          );
+          if (active && sequence === updateSequence) {
+            queryClient.setQueryData(
+              ["chatConversations", profile.userId, team.teamId],
+              rows,
+            );
+          }
+        } catch (error) {
+          if (!active) return;
+          const listenerError =
+            error instanceof Error
+              ? error
+              : new Error("Unable to process conversation updates.");
+          console.error("Chat conversation update failed:", listenerError);
+          setLiveErrorState({ contextKey: liveContextKey, error: listenerError });
+        }
+      },
+      (error) => {
+        if (!active) return;
+        console.error("Chat conversation listener failed:", error);
+        setLiveErrorState({ contextKey: liveContextKey, error });
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [liveContextKey, profile, queryClient, team]);
+
+  useEffect(() => {
+    if (!profile || !team || !hasLoadedConversationLists) return;
+
+    let active = true;
+    const unsubscribes: (() => void)[] = [];
+    const refs = JSON.parse(conversationRefsKey) as {
+      id: string;
+      type: "dm" | "group";
+    }[];
+
+    for (const { id, type } of refs) {
+      let isInitialSnapshot = true;
+      let updateSequence = 0;
+      const unsubscribe = subscribeToLatestMessage(
+        id,
+        async (message) => {
+          const sequence = ++updateSequence;
+          try {
+            const sender = message
+              ? await getShortUserInfo(message.senderId)
+              : null;
+            if (!active || sequence !== updateSequence) return;
+
+            if (type === "dm") {
+              queryClient.setQueryData<MessageRowConversation[]>(
+                ["chatConversations", profile.userId, team.teamId],
+                (rows) =>
+                  rows
+                    ?.map((row) =>
+                      row.id === id
+                        ? {
+                            ...row,
+                            isStaff: sender ? isUserStaff(sender) : false,
+                            hasMessage: message !== null,
+                            lastSender: sender?.name ?? "",
+                            lastMessage: message?.text ?? "",
+                            updatedAt: message?.timeSent.getTime() ?? 0,
+                          }
+                        : row,
+                    )
+                    .sort(byMostRecent),
+              );
+            } else {
+              queryClient.setQueryData<Channel[]>(
+                ["chatChannels", profile.userId, team.teamId],
+                (rows) =>
+                  rows
+                    ?.map((channel) =>
+                      channel.conversationId === id
+                        ? {
+                            ...channel,
+                            hasMessage: message !== null,
+                            lastSender: sender?.name ?? "",
+                            lastMessage: message?.text ?? "",
+                            updatedAt: message?.timeSent.getTime() ?? 0,
+                          }
+                        : channel,
+                    )
+                    .sort(byMostRecent),
+              );
+            }
+
+            if (!isInitialSnapshot) {
+              void queryClient.invalidateQueries({
+                queryKey: [
+                  "chatUnreadCounts",
+                  profile.userId,
+                  team.teamId,
+                ],
+              });
+            }
+            isInitialSnapshot = false;
+          } catch (error) {
+            if (!active) return;
+            const listenerError =
+              error instanceof Error
+                ? error
+                : new Error("Unable to process latest-message updates.");
+            console.error("Latest-message listener failed:", id, listenerError);
+            setLiveErrorState({ contextKey: liveContextKey, error: listenerError });
+          }
+        },
+        (error) => {
+          if (!active) return;
+          console.error("Latest-message listener failed:", id, error);
+          setLiveErrorState({ contextKey: liveContextKey, error });
+        },
+      );
+      unsubscribes.push(unsubscribe);
+    }
+
+    return () => {
+      active = false;
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
+    };
+  }, [
+    conversationRefsKey,
+    hasLoadedConversationLists,
+    liveContextKey,
+    profile,
+    queryClient,
+    team,
+  ]);
 
   useEffect(() => {
     if (isTeamsError && teamsError) {
@@ -456,11 +679,8 @@ export default function ChatsScreen() {
     isTeamsLoading ||
     isConvLoading ||
     isChannelsLoading ||
-    isChannelsFetching ||
     isUnreadCountsLoading ||
-    isUnreadCountsFetching ||
-    isOtherTeamUnreadLoading ||
-    isOtherTeamUnreadFetching;
+    isOtherTeamUnreadLoading;
 
   const emptyState = (message: string) =>
     LOADING ? (
@@ -565,6 +785,11 @@ export default function ChatsScreen() {
         <FetchErrorState
           title="Unable to load team unread counts"
           error={otherTeamUnreadError}
+        />
+      ) : liveError ? (
+        <FetchErrorState
+          title="Unable to keep chats updated"
+          error={liveError}
         />
       ) : isUnreadCountsError ? (
         <FetchErrorState

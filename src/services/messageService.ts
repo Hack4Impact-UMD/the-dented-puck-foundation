@@ -114,6 +114,30 @@ export function subscribeToMessages(
   );
 }
 
+// Subscribe to only the newest message for conversation-list previews.
+export function subscribeToLatestMessage(
+  conversationId: string,
+  onLatestMessage: (message: MessageWithId | null) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  return onSnapshot(
+    query(messagesCollection(conversationId), orderBy('timeSent', 'desc'), limit(1)),
+    (snapshot) => {
+      try {
+        const latestMessage = snapshot.docs[0];
+        onLatestMessage(latestMessage ? toMessage(latestMessage) : null);
+      } catch (error) {
+        onError(
+          error instanceof Error
+            ? error
+            : new Error("Unable to read the latest message."),
+        );
+      }
+    },
+    onError,
+  );
+}
+
 // Saves the message and updates the conversation's latest message fields atomically.
 export async function sendMessage(conversationId: string, text: string): Promise<void> {
   const senderId = currentUserId();

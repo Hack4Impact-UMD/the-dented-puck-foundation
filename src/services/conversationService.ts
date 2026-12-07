@@ -3,10 +3,13 @@ import {
   doc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   runTransaction,
   serverTimestamp,
+  type QueryDocumentSnapshot,
+  type Unsubscribe,
   writeBatch,
   where,
 } from "firebase/firestore";
@@ -36,6 +39,39 @@ export class DuplicateConversationError extends Error {
     );
     this.name = "DuplicateConversationError";
   }
+}
+
+function mapConversationDocument(
+  conversationSnapshot: QueryDocumentSnapshot,
+): ConversationWithId {
+  const conversation = conversationSnapshot.data();
+  const createdAt = timestampToDate(conversation.createdAt);
+  if (!createdAt) {
+    throw new Error(
+      `Conversation ${conversationSnapshot.id} has no valid createdAt.`,
+    );
+  }
+  if (!Array.isArray(conversation.participantIds)) {
+    throw new Error(
+      `Conversation ${conversationSnapshot.id} has invalid participantIds.`,
+    );
+  }
+
+  const lastMessageAt = timestampToDate(conversation.lastMessageAt);
+  return {
+    id: conversationSnapshot.id,
+    teamId: String(conversation.teamId),
+    type: conversation.type,
+    participantIds: conversation.participantIds.map(String),
+    ...(conversation.channelKind === "admins" ||
+    conversation.channelKind === "team"
+      ? { channelKind: conversation.channelKind }
+      : {}),
+    lastMessageAt,
+    lastMessageSenderId: conversation.lastMessageSenderId ?? null,
+    lastMessageText: conversation.lastMessageText ?? null,
+    createdAt,
+  };
 }
 
 // Fetch the user's conversations of a given type for a team.
@@ -81,29 +117,7 @@ export async function fetchConversationsForUserAndTeam(
   );
 
   const conversations = [...documentsById.values()].map(
-    (conversationSnapshot) => {
-      const conversation = conversationSnapshot.data();
-      const createdAt = timestampToDate(conversation.createdAt);
-      if (!createdAt) {
-        throw new Error(
-          `Conversation ${conversationSnapshot.id} has no valid createdAt.`,
-        );
-      }
-      return {
-        id: conversationSnapshot.id,
-        teamId: String(conversation.teamId),
-        type: conversation.type,
-        participantIds: conversation.participantIds.map(String),
-        ...(conversation.channelKind === "admins" ||
-        conversation.channelKind === "team"
-          ? { channelKind: conversation.channelKind }
-          : {}),
-        lastMessageAt: conversation.lastMessageAt?.toDate?.() ?? null,
-        lastMessageSenderId: conversation.lastMessageSenderId ?? null,
-        lastMessageText: conversation.lastMessageText ?? null,
-        createdAt,
-      };
-    },
+    mapConversationDocument,
   );
   console.info("[conversationService] Conversations fetched and mapped.", {
     userId,
@@ -118,6 +132,55 @@ export async function fetchConversationsForUserAndTeam(
     durationMs: Date.now() - startedAt,
   });
   return conversations;
+}
+
+// Listen for conversation creation, membership, and latest-message metadata changes.
+export function subscribeToConversationsForUserAndTeam(
+  userId: string,
+  teamId: string,
+  type: ConversationType,
+  onConversations: (conversations: ConversationWithId[]) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  const snapshotsByTeamId = new Map<
+    string | number,
+    Map<string, QueryDocumentSnapshot>
+  >();
+  const unsubscribes = firestoreIdVariants(teamId).map((firestoreTeamId) =>
+    onSnapshot(
+      query(
+        collection(db, "Conversations"),
+        where("teamId", "==", firestoreTeamId),
+        where("type", "==", type),
+        where("participantIds", "array-contains", userId),
+      ),
+      (snapshot) => {
+        snapshotsByTeamId.set(
+          firestoreTeamId,
+          new Map(snapshot.docs.map((conversation) => [conversation.id, conversation])),
+        );
+        const documentsById = new Map(
+          [...snapshotsByTeamId.values()].flatMap((snapshot) => [
+            ...snapshot.entries(),
+          ]),
+        );
+        try {
+          onConversations(
+            [...documentsById.values()].map(mapConversationDocument),
+          );
+        } catch (error) {
+          onError(
+            error instanceof Error
+              ? error
+              : new Error("Unable to map conversation updates."),
+          );
+        }
+      },
+      onError,
+    ),
+  );
+
+  return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
 }
 
 // Build chat-list rows from conversations and their latest message activity.

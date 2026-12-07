@@ -3,7 +3,15 @@ import { getDoc, getDocs, onSnapshot, runTransaction } from 'firebase/firestore'
 import { auth } from '@/firebase';
 import { getTeamsUserIds, isUserInTeam } from '@/services/teamService';
 import { updateConversationMessageNotification } from '@/services/notificationService';
-import { deleteMessage, editMessage, getMessageError, getMessages, sendMessage, subscribeToMessages } from './messageService';
+import {
+  deleteMessage,
+  editMessage,
+  getMessageError,
+  getMessages,
+  sendMessage,
+  subscribeToLatestMessage,
+  subscribeToMessages,
+} from './messageService';
 
 jest.mock('@/firebase', () => ({ db: {}, auth: { currentUser: { uid: 'user_1' } } }));
 jest.mock('@/services/teamService', () => ({
@@ -182,6 +190,33 @@ describe('subscribeToMessages', () => {
     const error = { code: 'permission-denied' };
     (onSnapshot as jest.Mock).mock.calls[0][2](error);
     expect(onError).toHaveBeenCalledWith(error);
+  });
+});
+
+describe('subscribeToLatestMessage', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('subscribes to the newest message only and returns its updates', () => {
+    const unsubscribe = jest.fn();
+    const onLatestMessage = jest.fn();
+    (onSnapshot as jest.Mock).mockReturnValue(unsubscribe);
+
+    expect(
+      subscribeToLatestMessage('401', onLatestMessage, jest.fn()),
+    ).toBe(unsubscribe);
+
+    const [latestQuery, onNext] = (onSnapshot as jest.Mock).mock.calls[0];
+    expect(latestQuery).toEqual({
+      collectionPath: 'Conversations/401/messages',
+      constraints: ['orderBy timeSent desc', 'limit 1'],
+    });
+    onNext({ docs: [fakeMessageDoc('msg_2', 'Latest')] });
+    expect(onLatestMessage).toHaveBeenCalledWith({
+      id: 'msg_2',
+      text: 'Latest',
+      senderId: 'user_1',
+      timeSent: sentAt,
+    });
   });
 });
 
