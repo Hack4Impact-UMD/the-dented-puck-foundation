@@ -19,7 +19,11 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import NewMessageIcon from "@/assets/icons/new_message.svg";
 
-import { router } from "expo-router";
+import {
+  router,
+  useLocalSearchParams,
+  useRootNavigationState,
+} from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import TeamDropdown, { type TeamOption } from "@/components/chats/TeamDropdown";
@@ -57,6 +61,49 @@ const EMPTY_CONVERSATIONS: MessageRowConversation[] = [];
 // newest conversation first
 const byMostRecent = (a: { updatedAt: number }, b: { updatedAt: number }) =>
   b.updatedAt - a.updatedAt;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function getTeamIdFromRouteParams(params: unknown): string | undefined {
+  if (!isRecord(params)) return undefined;
+  const value = params.teamId;
+  if (typeof value === "string") return value;
+  return Array.isArray(value) && typeof value[0] === "string"
+    ? value[0]
+    : undefined;
+}
+
+function findMostRecentChatsTeamId(
+  navigationState: unknown,
+  insideChatsStack = false,
+): string | undefined {
+  if (!isRecord(navigationState) || !Array.isArray(navigationState.routes)) {
+    return undefined;
+  }
+
+  for (const route of [...navigationState.routes].reverse()) {
+    if (!isRecord(route)) continue;
+    const name = typeof route.name === "string" ? route.name : "";
+    const isChatsStack =
+      insideChatsStack || name === "chats" || name.endsWith("/chats");
+    const isChatsIndex =
+      (insideChatsStack && name === "index") ||
+      name === "chats/index" ||
+      name.endsWith("/chats/index");
+
+    if (isChatsIndex) {
+      const teamId = getTeamIdFromRouteParams(route.params);
+      if (teamId) return teamId;
+    }
+
+    const nestedTeamId = findMostRecentChatsTeamId(route.state, isChatsStack);
+    if (nestedTeamId) return nestedTeamId;
+  }
+
+  return undefined;
+}
 
 // Preserve list-item references when a snapshot does not change visible row data.
 function sameMessageRow(
@@ -243,9 +290,20 @@ function FetchErrorState({
 // chat screen
 export default function ChatsScreen() {
   const queryClient = useQueryClient();
+  const navigationState = useRootNavigationState();
+  const recentChatTeamId = useMemo(
+    () => findMostRecentChatsTeamId(navigationState),
+    [navigationState],
+  );
+  const { teamId: teamIdParam } = useLocalSearchParams<{
+    teamId?: string | string[];
+  }>();
+  const routeTeamId = Array.isArray(teamIdParam)
+    ? teamIdParam[0]
+    : teamIdParam;
   const [section, setSection] = useState<Section>("channels");
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [selectedTeamId, setSelectedTeamId] = useState<string | undefined>();
+  const pendingTeamId = useRef<string | null>(null);
 
   const headerRef = useRef<ComponentRef<typeof View>>(null);
   const [headerBottom, setHeaderBottom] = useState(0);
@@ -278,7 +336,9 @@ export default function ChatsScreen() {
   });
 
   const team =
-    teamOptions.find((option) => option.id === selectedTeamId) ?? teamOptions[0];
+    teamOptions.find((option) => option.teamId === routeTeamId) ??
+    teamOptions.find((option) => option.teamId === recentChatTeamId) ??
+    teamOptions[0];
 
   const {
     data: conversationsData,
@@ -433,6 +493,67 @@ export default function ChatsScreen() {
         ? selectedTeamUnreadCount
         : (otherTeamUnreadById.get(option.teamId) ?? 0),
   }));
+
+  // Restore a prior Chats route first; use unread counts only when history has no valid team.
+  useEffect(() => {
+    const urlTeam = teamOptions.find((option) => option.teamId === routeTeamId);
+    if (urlTeam) {
+      pendingTeamId.current = null;
+      return;
+    }
+
+    if (pendingTeamId.current !== null) return;
+
+    const recentTeam = teamOptions.find(
+      (option) => option.teamId === recentChatTeamId,
+    );
+    if (recentTeam) {
+      pendingTeamId.current = recentTeam.teamId;
+      router.setParams({ teamId: recentTeam.teamId });
+      return;
+    }
+
+    if (
+      teamOptions.length === 0 ||
+      isTeamsLoading ||
+      isTeamsError ||
+      isConvLoading ||
+      isConvError ||
+      isChannelsLoading ||
+      isChannelsError ||
+      isUnreadCountsLoading ||
+      isOtherTeamUnreadLoading ||
+      isUnreadCountsError ||
+      isOtherTeamUnreadError
+    ) {
+      return;
+    }
+
+    const mostUnreadTeam = teams.reduce<TeamOption | undefined>(
+      (mostUnread, option) =>
+        !mostUnread || option.unread > mostUnread.unread ? option : mostUnread,
+      undefined,
+    );
+    if (!mostUnreadTeam) return;
+
+    pendingTeamId.current = mostUnreadTeam.teamId;
+    router.setParams({ teamId: mostUnreadTeam.teamId });
+  }, [
+    isChannelsError,
+    isChannelsLoading,
+    isConvError,
+    isConvLoading,
+    isOtherTeamUnreadError,
+    isOtherTeamUnreadLoading,
+    isTeamsError,
+    isTeamsLoading,
+    isUnreadCountsError,
+    isUnreadCountsLoading,
+    recentChatTeamId,
+    routeTeamId,
+    teamOptions,
+    teams,
+  ]);
 
   // Keep the DM list in sync with conversation metadata without replacing unchanged rows.
   useEffect(() => {
@@ -737,6 +858,15 @@ export default function ChatsScreen() {
     isChannelsLoading ||
     isUnreadCountsLoading ||
     isOtherTeamUnreadLoading;
+  const isTeamSelectionPending =
+    teamOptions.length > 0 &&
+    !teamOptions.some((option) => option.teamId === routeTeamId) &&
+    !teamOptions.some((option) => option.teamId === recentChatTeamId) &&
+    !isTeamsError &&
+    !isConvError &&
+    !isChannelsError &&
+    !isUnreadCountsError &&
+    !isOtherTeamUnreadError;
 
   const emptyState = (message: string) =>
     LOADING ? (
@@ -829,7 +959,7 @@ export default function ChatsScreen() {
         />
       </View>
 
-      {isPageLoading ? (
+      {isPageLoading || isTeamSelectionPending ? (
         <View className="flex-1 items-center justify-center">
           <Text className="font-sans text-[18px] leading-[26px] text-ink-muted-dark">
             Loading...
@@ -907,7 +1037,11 @@ export default function ChatsScreen() {
           teams={teams}
           selectedId={team.id}
           onSelect={(id) => {
-            setSelectedTeamId(id);
+            const selectedTeam = teamOptions.find((option) => option.id === id);
+            if (selectedTeam) {
+              pendingTeamId.current = selectedTeam.teamId;
+              router.setParams({ teamId: selectedTeam.teamId });
+            }
             setDropdownOpen(false);
           }}
           onClose={() => setDropdownOpen(false)}
