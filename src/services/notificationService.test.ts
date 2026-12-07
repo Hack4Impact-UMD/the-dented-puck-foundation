@@ -1,4 +1,10 @@
-import { collection, doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  arrayUnion,
+  collection,
+  doc,
+  runTransaction,
+  serverTimestamp,
+} from 'firebase/firestore';
 import { createNotification } from './notificationService';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -12,11 +18,12 @@ jest.mock('@/firebase', () => ({ db: {} }));
 jest.mock('firebase/firestore', () => ({
   collection: jest.fn(() => 'notifications-collection'),
   collectionGroup: jest.fn(),
-  doc: jest.fn(() => ({ id: 'generated-notification-id' })),
+  doc: jest.fn(),
   getDocs: jest.fn(),
   query: jest.fn(),
+  arrayUnion: jest.fn((...values: string[]) => ({ operation: 'arrayUnion', values })),
+  runTransaction: jest.fn(),
   serverTimestamp: jest.fn(() => 'server-time'),
-  setDoc: jest.fn(),
   where: jest.fn(),
 }));
 jest.mock('@/services/eventService', () => ({
@@ -25,12 +32,38 @@ jest.mock('@/services/eventService', () => ({
   getTeamByTeamId: jest.fn(),
 }));
 
+type MockTransaction = {
+  get: jest.Mock;
+  set: jest.Mock;
+  update: jest.Mock;
+};
+
+function createMockTransaction(userExists = true): MockTransaction {
+  const transaction: MockTransaction = {
+    get: jest.fn().mockResolvedValue({ exists: () => userExists }),
+    set: jest.fn(),
+    update: jest.fn(),
+  };
+  (runTransaction as jest.Mock).mockImplementation(
+    (_db: unknown, callback: (transaction: MockTransaction) => Promise<void>) =>
+      callback(transaction),
+  );
+  return transaction;
+}
+
 describe('createNotification', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (doc as jest.Mock).mockImplementation((parent: unknown, ...path: string[]) =>
+      path.length === 0
+        ? { id: 'generated-notification-id' }
+        : { id: path.at(-1), path: path.join('/') },
+    );
   });
 
   it('creates a notification with its generated document ID and supplied fields', async () => {
+    const transaction = createMockTransaction();
+
     await expect(
       createNotification(
         'user-1',
@@ -45,7 +78,9 @@ describe('createNotification', () => {
 
     expect(collection).toHaveBeenCalledWith({}, 'Notifications');
     expect(doc).toHaveBeenCalledWith('notifications-collection');
-    expect(setDoc).toHaveBeenCalledWith(
+    const userRef = { id: 'user-1', path: 'Users/user-1' };
+    expect(transaction.get).toHaveBeenCalledWith(userRef);
+    expect(transaction.set).toHaveBeenCalledWith(
       { id: 'generated-notification-id' },
       {
         notificationId: 'generated-notification-id',
@@ -62,15 +97,36 @@ describe('createNotification', () => {
         readAt: null,
       },
     );
+    expect(arrayUnion).toHaveBeenCalledWith('generated-notification-id');
+    expect(transaction.update).toHaveBeenCalledWith(userRef, {
+      notifications: {
+        operation: 'arrayUnion',
+        values: ['generated-notification-id'],
+      },
+    });
+    expect(runTransaction).toHaveBeenCalledTimes(1);
     expect(serverTimestamp).toHaveBeenCalledTimes(1);
   });
 
   it('omits optional fields that are not supplied', async () => {
+    const transaction = createMockTransaction();
+
     await createNotification('user-1', 'system', 'Notice', 'A system notice.');
 
-    const data = (setDoc as jest.Mock).mock.calls[0][1];
+    const data = transaction.set.mock.calls[0][1];
     expect(data).not.toHaveProperty('relatedId');
     expect(data).not.toHaveProperty('teamId');
     expect(data).not.toHaveProperty('unreadCount');
+  });
+
+  it('does not create the notification if its user document does not exist', async () => {
+    const transaction = createMockTransaction(false);
+
+    await expect(
+      createNotification('missing-user', 'system', 'Notice', 'A system notice.'),
+    ).rejects.toThrow('User missing-user does not exist.');
+
+    expect(transaction.set).not.toHaveBeenCalled();
+    expect(transaction.update).not.toHaveBeenCalled();
   });
 });

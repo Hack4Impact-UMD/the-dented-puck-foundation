@@ -33,6 +33,7 @@ export interface User {
   usaHockeyNumber: number;
   allowLocation: boolean;
   linkedPlayerId?: string; //for contacts
+  notifications: string[];
 }
 
 export type ShortUserInfo = {

@@ -1,12 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  arrayUnion,
   collection,
   collectionGroup,
   doc,
   getDocs,
   query,
+  runTransaction,
   serverTimestamp,
-  setDoc,
   where,
 } from 'firebase/firestore';
 import { auth, db } from '@/firebase';
@@ -109,21 +110,32 @@ export async function createNotification(
   unreadCount?: number,
 ): Promise<string> {
   const notificationRef = doc(collection(db, 'Notifications'));
+  const userRef = doc(db, 'Users', userId);
   const now = serverTimestamp();
 
-  await setDoc(notificationRef, {
-    notificationId: notificationRef.id,
-    userId,
-    type,
-    title,
-    body,
-    ...(relatedId !== undefined ? { relatedId } : {}),
-    ...(teamId !== undefined ? { teamId } : {}),
-    ...(unreadCount !== undefined ? { unreadCount } : {}),
-    read: false,
-    createdAt: now,
-    updatedAt: now,
-    readAt: null,
+  await runTransaction(db, async (transaction) => {
+    const userSnapshot = await transaction.get(userRef);
+    if (!userSnapshot.exists()) {
+      throw new Error(`User ${userId} does not exist.`);
+    }
+
+    transaction.set(notificationRef, {
+      notificationId: notificationRef.id,
+      userId,
+      type,
+      title,
+      body,
+      ...(relatedId !== undefined ? { relatedId } : {}),
+      ...(teamId !== undefined ? { teamId } : {}),
+      ...(unreadCount !== undefined ? { unreadCount } : {}),
+      read: false,
+      createdAt: now,
+      updatedAt: now,
+      readAt: null,
+    });
+    transaction.update(userRef, {
+      notifications: arrayUnion(notificationRef.id),
+    });
   });
 
   return notificationRef.id;
