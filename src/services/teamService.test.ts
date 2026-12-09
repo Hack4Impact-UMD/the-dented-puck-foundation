@@ -1,7 +1,8 @@
-import { getDocs } from 'firebase/firestore';
-import { getTeamsInRegion } from './teamService';
+import { doc, getDocs, setDoc } from 'firebase/firestore';
+import { auth } from '@/firebase';
+import { getTeamsInRegion, requestToJoinTeam } from './teamService';
 
-jest.mock('@/firebase', () => ({ auth: {}, db: {} }));
+jest.mock('@/firebase', () => ({ auth: { currentUser: { uid: 'player-1' } }, db: {} }));
 jest.mock('firebase/firestore', () => ({
   collection: jest.fn(),
   doc: jest.fn(),
@@ -37,5 +38,53 @@ describe('getTeamsInRegion', () => {
     expect(teams.map((team) => team.id)).toEqual(['team_203', 'team_201', 'team_202']);
     expect(teams[1]).toEqual({ id: 'team_201', name: 'Harbor Hawks', ageRange: 'All ages', regionId: 1, wins: 7, losses: 2 });
     expect(teams[0].ageRange).toBeUndefined();
+  });
+});
+
+describe('requestToJoinTeam', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (auth as { currentUser: { uid: string } | null }).currentUser = { uid: 'player-1' };
+    (doc as jest.Mock).mockImplementation((...args: unknown[]) => ({
+      id: String(args[args.length - 1]),
+    }));
+  });
+
+  it('creates an inactive UserToTeam join request when none exists', async () => {
+    (getDocs as jest.Mock).mockResolvedValueOnce({ docs: [] });
+
+    const request = await requestToJoinTeam('team_201');
+
+    expect(setDoc).toHaveBeenCalledWith(
+      { id: 'player-1_team_201' },
+      { userId: 'player-1', teamId: 'team_201', status: 'inactive' },
+    );
+    expect(request).toEqual({
+      id: 'player-1_team_201',
+      userId: 'player-1',
+      teamId: 'team_201',
+      status: 'inactive',
+    });
+  });
+
+  it('returns an existing join request without overwriting it', async () => {
+    (getDocs as jest.Mock).mockResolvedValueOnce({
+      docs: [
+        {
+          id: 'player-1_team_201',
+          data: () => ({ userId: 'player-1', teamId: 'team_201', status: 'inactive' }),
+        },
+      ],
+    });
+
+    const request = await requestToJoinTeam('team_201');
+
+    expect(setDoc).not.toHaveBeenCalled();
+    expect(request).toEqual({
+      id: 'player-1_team_201',
+      userId: 'player-1',
+      teamId: 'team_201',
+      status: 'inactive',
+    });
   });
 });

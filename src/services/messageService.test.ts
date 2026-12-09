@@ -1,12 +1,33 @@
 import { FirebaseError } from 'firebase/app';
-import { getDocs, onSnapshot, writeBatch } from 'firebase/firestore';
+import { getDoc, getDocs, onSnapshot, runTransaction } from 'firebase/firestore';
 import { auth } from '@/firebase';
-import { deleteMessage, editMessage, getMessageError, getMessages, sendMessage, subscribeToMessages } from './messageService';
+import { getTeamsUserIds, isUserInTeam } from '@/services/teamService';
+import { updateConversationMessageNotification } from '@/services/notificationService';
+import {
+  deleteMessage,
+  editMessage,
+  getMessageError,
+  getMessages,
+  sendMessage,
+  subscribeToLatestMessage,
+  subscribeToMessages,
+} from './messageService';
 
 jest.mock('@/firebase', () => ({ db: {}, auth: { currentUser: { uid: 'user_1' } } }));
+jest.mock('@/services/teamService', () => ({
+  getTeamsUserIds: jest.fn(),
+  isUserInTeam: jest.fn(),
+}));
+jest.mock('@/services/notificationService', () => ({
+  updateConversationMessageNotification: jest.fn(),
+}));
 
-const mockBatch = { set: jest.fn(), update: jest.fn(), commit: jest.fn() };
-const mockTransaction = { get: jest.fn(), update: jest.fn() };
+const mockTransaction = {
+  get: jest.fn(),
+  set: jest.fn(),
+  update: jest.fn(),
+  delete: jest.fn(),
+};
 
 jest.mock('firebase/firestore', () => ({
   collection: jest.fn((_db, ...path: string[]) => path.join('/')),
@@ -14,9 +35,10 @@ jest.mock('firebase/firestore', () => ({
   doc: jest.fn((parent, ...path: string[]) =>
     path.length === 0 ? { id: 'msg_1', path: `${parent}/msg_1` } : { path: path.join('/') },
   ),
+  getDoc: jest.fn(),
   serverTimestamp: jest.fn(() => 'server-time'),
-  writeBatch: jest.fn(() => mockBatch),
   query: jest.fn((collectionPath, ...constraints) => ({ collectionPath, constraints })),
+  limit: jest.fn((count) => `limit ${count}`),
   orderBy: jest.fn((field, direction) => `orderBy ${field} ${direction}`),
   getDocs: jest.fn(),
   onSnapshot: jest.fn(),
@@ -33,7 +55,7 @@ function fakeMessageDoc(id: string, text: string) {
 }
 
 const messagesQuery = {
-  collectionPath: 'Conversations/conversation_401/messages',
+  collectionPath: 'Conversations/401/messages',
   constraints: ['orderBy timeSent asc'],
 };
 
@@ -41,46 +63,106 @@ describe('sendMessage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (auth as { currentUser: { uid: string } | null }).currentUser = { uid: 'user_1' };
+    (getDoc as jest.Mock).mockReset();
+    (getDoc as jest.Mock)
+      .mockResolvedValueOnce({
+        exists: () => true,
+        data: () => ({
+          teamId: 'team_1',
+          participantIds: ['user_1', 'user_2'],
+        }),
+      })
+      .mockResolvedValue({
+      exists: () => true,
+      data: () => ({ timeSent: { toDate: () => sentAt } }),
+    });
+    (isUserInTeam as jest.Mock).mockResolvedValue(true);
+    (getTeamsUserIds as jest.Mock).mockResolvedValue([
+      'user_1',
+      'user_2',
+      'team_nonparticipant',
+    ]);
   });
 
   it('stores the message with its sender, conversation, type and send time', async () => {
-    await sendMessage('conversation_401', 'See you at practice');
+    await sendMessage('401', 'See you at practice');
 
-    expect(mockBatch.set).toHaveBeenCalledWith(
-      { id: 'msg_1', path: 'Conversations/conversation_401/messages/msg_1' },
+    expect(isUserInTeam).toHaveBeenCalledWith('user_1', 'team_1');
+    expect(mockTransaction.set).toHaveBeenCalledWith(
+      { id: 'msg_1', path: 'Conversations/401/messages/msg_1' },
       {
-        conversationId: 'conversation_401',
+        conversationId: '401',
         senderId: 'user_1',
         text: 'See you at practice',
         type: 'text',
         timeSent: 'server-time',
       },
     );
-    expect(mockBatch.commit).toHaveBeenCalled();
+    expect(runTransaction).toHaveBeenCalledTimes(1);
   });
 
-  it('updates the conversation preview in the same batch', async () => {
-    await sendMessage('conversation_401', 'See you at practice');
+  it('updates the conversation latest-message fields in the same transaction', async () => {
+    await sendMessage('401', 'See you at practice');
 
-    expect(writeBatch).toHaveBeenCalledTimes(1);
-    expect(mockBatch.update).toHaveBeenCalledWith(
-      { path: 'Conversations/conversation_401' },
+    expect(runTransaction).toHaveBeenCalledTimes(1);
+    expect(mockTransaction.update).toHaveBeenCalledWith(
+      { path: 'Conversations/401' },
       {
-        lastMessage: {
-          id: 'msg_1',
-          senderId: 'user_1',
-          text: 'See you at practice',
-          timeSent: 'server-time',
-        },
+        lastMessageAt: 'server-time',
+        lastMessageSenderId: 'user_1',
+        lastMessageText: 'See you at practice',
       },
+    );
+  });
+
+  it('updates notifications only for conversation participants after sending', async () => {
+    await sendMessage('401', 'See you at practice');
+
+    expect(getTeamsUserIds).not.toHaveBeenCalled();
+    expect(updateConversationMessageNotification).toHaveBeenCalledTimes(2);
+    expect(updateConversationMessageNotification).toHaveBeenNthCalledWith(
+      1,
+      'user_1',
+      '401',
+      'team_1',
+      'user_1',
+      'See you at practice',
+      sentAt,
+    );
+    expect(updateConversationMessageNotification).toHaveBeenNthCalledWith(
+      2,
+      'user_2',
+      '401',
+      'team_1',
+      'user_1',
+      'See you at practice',
+      sentAt,
+    );
+    expect(updateConversationMessageNotification).not.toHaveBeenCalledWith(
+     'team_nonparticipant',
+     expect.anything(),
+     expect.anything(),
+     expect.anything(),
+     expect.anything(),
+     expect.anything(),
+     expect.anything(),
     );
   });
 
   it('rejects without writing when no one is signed in', async () => {
     (auth as { currentUser: { uid: string } | null }).currentUser = null;
 
-    await expect(sendMessage('conversation_401', 'Hi')).rejects.toThrow('You need to be signed in.');
-    expect(mockBatch.commit).not.toHaveBeenCalled();
+    await expect(sendMessage('401', 'Hi')).rejects.toThrow('You need to be signed in.');
+    expect(runTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects without writing when the sender is not an active team member', async () => {
+    (isUserInTeam as jest.Mock).mockResolvedValue(false);
+
+    await expect(sendMessage('401', 'Hi')).rejects.toThrow(
+      'User user_1 is not an active member of team team_1.',
+    );
+    expect(runTransaction).not.toHaveBeenCalled();
   });
 });
 
@@ -91,7 +173,7 @@ describe('getMessages', () => {
     const firstDoc = fakeMessageDoc('msg_1', 'Practice Thursday');
     (getDocs as jest.Mock).mockResolvedValue({ docs: [firstDoc, fakeMessageDoc('msg_2', 'Got it')] });
 
-    await expect(getMessages('conversation_401')).resolves.toEqual([
+    await expect(getMessages('401')).resolves.toEqual([
       { id: 'msg_1', text: 'Practice Thursday', senderId: 'user_1', timeSent: sentAt },
       { id: 'msg_2', text: 'Got it', senderId: 'user_1', timeSent: sentAt },
     ]);
@@ -108,7 +190,7 @@ describe('subscribeToMessages', () => {
     (onSnapshot as jest.Mock).mockReturnValue(unsubscribe);
     const onMessages = jest.fn();
 
-    expect(subscribeToMessages('conversation_401', onMessages, jest.fn())).toBe(unsubscribe);
+    expect(subscribeToMessages('401', onMessages, jest.fn())).toBe(unsubscribe);
     expect(onSnapshot).toHaveBeenCalledWith(messagesQuery, expect.any(Function), expect.any(Function));
 
     const onNext = (onSnapshot as jest.Mock).mock.calls[0][1];
@@ -120,7 +202,7 @@ describe('subscribeToMessages', () => {
 
   it('passes listener errors to onError', () => {
     const onError = jest.fn();
-    subscribeToMessages('conversation_401', jest.fn(), onError);
+    subscribeToMessages('401', jest.fn(), onError);
 
     const error = { code: 'permission-denied' };
     (onSnapshot as jest.Mock).mock.calls[0][2](error);
@@ -128,52 +210,134 @@ describe('subscribeToMessages', () => {
   });
 });
 
-const messageRef = { path: 'Conversations/conversation_401/messages/msg_1' };
-const conversationRef = { path: 'Conversations/conversation_401' };
+describe('subscribeToLatestMessage', () => {
+  beforeEach(() => jest.clearAllMocks());
 
-// the transaction reads the message first, then the conversation
-function storedDocs(senderId: string, lastMessageId: string) {
+  it('subscribes to the newest message only and returns its updates', () => {
+    const unsubscribe = jest.fn();
+    const onLatestMessage = jest.fn();
+    (onSnapshot as jest.Mock).mockReturnValue(unsubscribe);
+
+    expect(
+      subscribeToLatestMessage('401', onLatestMessage, jest.fn()),
+    ).toBe(unsubscribe);
+
+    const [latestQuery, onNext] = (onSnapshot as jest.Mock).mock.calls[0];
+    expect(latestQuery).toEqual({
+      collectionPath: 'Conversations/401/messages',
+      constraints: ['orderBy timeSent desc', 'limit 1'],
+    });
+    onNext({ docs: [fakeMessageDoc('msg_2', 'Latest')] });
+    expect(onLatestMessage).toHaveBeenCalledWith({
+      id: 'msg_2',
+      text: 'Latest',
+      senderId: 'user_1',
+      timeSent: sentAt,
+    });
+  });
+});
+
+const messageRef = { path: 'Conversations/401/messages/msg_1' };
+const conversationRef = { path: 'Conversations/401' };
+
+const latestMessageTime = { seconds: 123 };
+
+// Each operation reads the message, its conversation, and the latest-message query.
+function storedDocs(senderId: string, latestMessageIds: string[]) {
+  const latestMessages = latestMessageIds.map((id) => ({
+    id,
+    ref: { path: `Conversations/401/messages/${id}` },
+    data: () => ({
+      senderId: id === 'msg_1' ? senderId : 'user_2',
+      text: id === 'msg_1' ? 'Practice Thursday' : 'Next message',
+      timeSent: latestMessageTime,
+    }),
+  }));
   mockTransaction.get
-    .mockResolvedValueOnce({ data: () => ({ senderId, text: 'Practice Thursday' }) })
-    .mockResolvedValueOnce({ data: () => ({ lastMessage: { id: lastMessageId } }) });
+    .mockResolvedValueOnce({
+      exists: () => true,
+      id: 'msg_1',
+      data: () => ({
+        senderId,
+        text: 'Practice Thursday',
+        timeSent: latestMessageTime,
+      }),
+    })
+    .mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({ teamId: 'team_1' }),
+    });
+  mockTransaction.get.mockImplementation(async (reference: { path: string }) => {
+    const id = reference.path.split('/').pop() ?? '';
+    const message = latestMessages.find((candidate) => candidate.id === id);
+    return {
+      exists: () => message !== undefined,
+      id,
+      data: message?.data,
+    };
+  });
+
+  (getDocs as jest.Mock).mockResolvedValueOnce({ docs: latestMessages });
 }
 
 function resetTransaction() {
   jest.clearAllMocks();
   // a rejected transaction never reads the conversation, so clear its leftover queued value too
   mockTransaction.get.mockReset();
+  (getDocs as jest.Mock).mockReset();
   (auth as { currentUser: { uid: string } | null }).currentUser = { uid: 'user_1' };
+  (isUserInTeam as jest.Mock).mockResolvedValue(true);
 }
 
 describe('editMessage', () => {
   beforeEach(resetTransaction);
 
   it('saves the new text with an edited time and updates the preview of the newest message', async () => {
-    storedDocs('user_1', 'msg_1');
-    await editMessage('conversation_401', 'msg_1', 'Practice Friday');
+    storedDocs('user_1', ['msg_1']);
+    await editMessage('401', 'msg_1', 'Practice Friday');
 
+    expect(isUserInTeam).toHaveBeenCalledWith('user_1', 'team_1', mockTransaction);
     expect(mockTransaction.update).toHaveBeenCalledWith(messageRef, {
       text: 'Practice Friday',
       editedAt: 'server-time',
     });
     expect(mockTransaction.update).toHaveBeenCalledWith(conversationRef, {
-      'lastMessage.text': 'Practice Friday',
+      lastMessageText: 'Practice Friday',
     });
   });
 
   it('leaves the preview alone when an older message is edited', async () => {
-    storedDocs('user_1', 'msg_2');
-    await editMessage('conversation_401', 'msg_1', 'Practice Friday');
+    storedDocs('user_1', ['msg_2']);
+    await editMessage('401', 'msg_1', 'Practice Friday');
 
     expect(mockTransaction.update).toHaveBeenCalledTimes(1);
     expect(mockTransaction.update).toHaveBeenCalledWith(messageRef, expect.anything());
   });
 
   it('rejects without writing when the message belongs to someone else', async () => {
-    storedDocs('user_2', 'msg_1');
+    storedDocs('user_2', ['msg_1']);
 
-    await expect(editMessage('conversation_401', 'msg_1', 'Practice Friday')).rejects.toThrow(
+    await expect(editMessage('401', 'msg_1', 'Practice Friday')).rejects.toThrow(
       'You can only edit your own messages.',
+    );
+    expect(mockTransaction.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects when the message does not exist', async () => {
+    mockTransaction.get.mockResolvedValueOnce({ exists: () => false });
+
+    await expect(editMessage('401', 'missing', 'Practice Friday')).rejects.toThrow(
+      'Message missing does not exist in conversation 401.',
+    );
+    expect(mockTransaction.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects when the sender is not an active member of the conversation team', async () => {
+    storedDocs('user_1', ['msg_1']);
+    (isUserInTeam as jest.Mock).mockResolvedValue(false);
+
+    await expect(editMessage('401', 'msg_1', 'Practice Friday')).rejects.toThrow(
+      'User user_1 is not an active member of team team_1.',
     );
     expect(mockTransaction.update).not.toHaveBeenCalled();
   });
@@ -182,35 +346,64 @@ describe('editMessage', () => {
 describe('deleteMessage', () => {
   beforeEach(resetTransaction);
 
-  it('clears the text, sets the deleted time and marks the preview of the newest message', async () => {
-    storedDocs('user_1', 'msg_1');
-    await deleteMessage('conversation_401', 'msg_1');
+  it('deletes the message and updates the preview to the next newest message', async () => {
+    storedDocs('user_1', ['msg_1', 'msg_2']);
+    await deleteMessage('401', 'msg_1');
 
-    expect(mockTransaction.update).toHaveBeenCalledWith(messageRef, {
-      text: '',
-      deletedAt: 'server-time',
-    });
+    expect(mockTransaction.delete).toHaveBeenCalledWith(messageRef);
     expect(mockTransaction.update).toHaveBeenCalledWith(conversationRef, {
-      'lastMessage.text': '',
-      'lastMessage.deletedAt': 'server-time',
+      lastMessageAt: latestMessageTime,
+      lastMessageSenderId: 'user_2',
+      lastMessageText: 'Next message',
     });
   });
 
   it('leaves the preview alone when an older message is deleted', async () => {
-    storedDocs('user_1', 'msg_2');
-    await deleteMessage('conversation_401', 'msg_1');
+    storedDocs('user_1', ['msg_2', 'msg_1']);
+    await deleteMessage('401', 'msg_1');
 
-    expect(mockTransaction.update).toHaveBeenCalledTimes(1);
-    expect(mockTransaction.update).toHaveBeenCalledWith(messageRef, expect.anything());
+    expect(mockTransaction.update).not.toHaveBeenCalled();
+    expect(mockTransaction.delete).toHaveBeenCalledWith(messageRef);
   });
 
   it('rejects without writing when the message belongs to someone else', async () => {
-    storedDocs('user_2', 'msg_1');
+    storedDocs('user_2', ['msg_1']);
 
-    await expect(deleteMessage('conversation_401', 'msg_1')).rejects.toThrow(
+    await expect(deleteMessage('401', 'msg_1')).rejects.toThrow(
       'You can only delete your own messages.',
     );
     expect(mockTransaction.update).not.toHaveBeenCalled();
+    expect(mockTransaction.delete).not.toHaveBeenCalled();
+  });
+
+  it('clears the latest-message fields when deleting the only message', async () => {
+    storedDocs('user_1', ['msg_1']);
+    await deleteMessage('401', 'msg_1');
+
+    expect(mockTransaction.update).toHaveBeenCalledWith(conversationRef, {
+      lastMessageAt: null,
+      lastMessageSenderId: null,
+      lastMessageText: null,
+    });
+  });
+
+  it('rejects when the message does not exist', async () => {
+    mockTransaction.get.mockResolvedValueOnce({ exists: () => false });
+
+    await expect(deleteMessage('401', 'missing')).rejects.toThrow(
+      'Message missing does not exist in conversation 401.',
+    );
+    expect(mockTransaction.delete).not.toHaveBeenCalled();
+  });
+
+  it('rejects when the sender is not an active member of the conversation team', async () => {
+    storedDocs('user_1', ['msg_1']);
+    (isUserInTeam as jest.Mock).mockResolvedValue(false);
+
+    await expect(deleteMessage('401', 'msg_1')).rejects.toThrow(
+      'User user_1 is not an active member of team team_1.',
+    );
+    expect(mockTransaction.delete).not.toHaveBeenCalled();
   });
 });
 

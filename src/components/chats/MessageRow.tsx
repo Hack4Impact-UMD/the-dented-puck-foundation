@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { formatChatTime } from '@/utils/formatChatTime';
@@ -23,7 +24,7 @@ function initials(name: string | undefined) {
 }
 
 // display the rows of messages under "Messages" section tab
-export default function MessageRow({
+function MessageRow({
   conversation,
   onPress,
 }: {
@@ -103,3 +104,5 @@ export default function MessageRow({
     </Pressable>
   );
 }
+
+export default memo(MessageRow);

@@ -1,6 +1,9 @@
 import { auth } from "@/firebase";
 import { getProfile } from "@/services/profileService";
-import { createConversation } from "@/services/conversationService";
+import {
+  createConversation,
+  DuplicateConversationError,
+} from "@/services/conversationService";
 import { roleLabel } from "@/utils/chatFormat";
 import { openDirectMessage } from "@/utils/chatNavigation";
 import {
@@ -122,7 +125,13 @@ const BLOCKED_MESSAGE =
   "Players can’t message another player one-on-one. Add a coach or staff member to start a group message.";
 
 // alert component if a user tries to start a chat with only other players
-function BlockedAlert() {
+function BlockedAlert({
+  title = BLOCKED_TITLE,
+  message = BLOCKED_MESSAGE,
+}: {
+  title?: string;
+  message?: string;
+}) {
   const ref = useRef<ComponentRef<typeof View>>(null);
 
   // move screenreader focus to the alert so it's read right away
@@ -140,7 +149,7 @@ function BlockedAlert() {
       ref={ref}
       accessible
       accessibilityRole="alert"
-      accessibilityLabel={`${BLOCKED_TITLE}. ${BLOCKED_MESSAGE}`}
+      accessibilityLabel={`${title}. ${message}`}
       className="flex-row items-start gap-3 rounded-lg border-2 border-danger-dark bg-[#2A1210] px-4 py-3.5"
     >
       <Ionicons
@@ -151,10 +160,10 @@ function BlockedAlert() {
       />
       <View className="min-w-0 flex-1 gap-1">
         <Text className="font-sans-bold text-[18px] leading-[26px] text-danger-dark">
-          {BLOCKED_TITLE}
+          {title}
         </Text>
         <Text className="font-sans text-[18px] leading-[26px] text-white">
-          {BLOCKED_MESSAGE}
+          {message}
         </Text>
       </View>
     </View>
@@ -249,10 +258,12 @@ export default function NewMessageScreen() {
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showBlocked, setShowBlocked] = useState(false);
+  const [duplicateMessage, setDuplicateMessage] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
   const toggle = (id: string) => {
     setShowBlocked(false);
+    setDuplicateMessage(null);
     setSelectedIds((ids) =>
       ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id],
     );
@@ -282,12 +293,15 @@ export default function NewMessageScreen() {
   const handleStartConversation = async () => {
     if (blocked) {
       setShowBlocked(true);
+      setDuplicateMessage(null);
       return;
     }
 
     if (!profile) {
       return;
     }
+    setShowBlocked(false);
+    setDuplicateMessage(null);
 
     const participantIds = Array.from(
       new Set([
@@ -311,6 +325,10 @@ export default function NewMessageScreen() {
         tone: selected.length === 1 && isUserStaff(selected[0]) ? "brand" : "light",
       });
     } catch (error) {
+      if (error instanceof DuplicateConversationError) {
+        setDuplicateMessage(error.message);
+        return;
+      }
       Alert.alert(
         "Unable to start conversation",
         error instanceof Error ? error.message : "Please try again.",
@@ -358,9 +376,12 @@ export default function NewMessageScreen() {
       </View>
 
       {/* alert */}
-      {showBlocked && (
+      {(showBlocked || duplicateMessage) && (
         <View className="px-5 pt-4">
-          <BlockedAlert />
+          <BlockedAlert
+            title={duplicateMessage ? "Conversation already exists" : undefined}
+            message={duplicateMessage ?? undefined}
+          />
         </View>
       )}
 

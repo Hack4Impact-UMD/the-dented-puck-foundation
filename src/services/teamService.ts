@@ -7,6 +7,7 @@ import {
   query,
   setDoc,
   where,
+  type Transaction,
 } from "firebase/firestore";
 import Fuse from "fuse.js";
 import { auth, db } from "@/firebase";
@@ -291,12 +292,14 @@ export async function addUserToTeam(
   userId: string,
   teamId: string,
   status: Status = "active",
+  invitationId?: string,
 ): Promise<UserToTeamWithId> {
   const userToTeamRef = doc(db, "UserToTeam", `${userId}_${teamId}`);
   const entry: UserToTeam = {
     userId,
     teamId,
     status,
+    ...(invitationId ? { invitationId } : {}),
   };
   await setDoc(userToTeamRef, entry);
   return { id: userToTeamRef.id, ...entry };
@@ -399,21 +402,40 @@ export async function getShortUserInfo(userId: string): Promise<ShortUserInfo> {
 export async function isUserInTeam(
   userId: string,
   teamId: string,
+  transaction?: Transaction,
 ): Promise<boolean> {
   const snapshots = await Promise.all(
-    firestoreIdVariants(teamId).map((firestoreTeamId) =>
-      getDocs(
-        query(
-          collection(db, "UserToTeam"),
-          where("userId", "==", userId),
-          where("teamId", "==", firestoreTeamId),
-          where("status", "==", "active"),
-          limit(1),
+    firestoreIdVariants(teamId).map(async (firestoreTeamId) => {
+      const membershipQuery = query(
+        collection(db, "UserToTeam"),
+        where("userId", "==", userId),
+        where("teamId", "==", firestoreTeamId),
+        where("status", "==", "active"),
+        limit(1),
+      );
+      const membershipSnapshot = await getDocs(membershipQuery);
+      if (!transaction) return !membershipSnapshot.empty;
+
+      // Re-read matching membership documents through the transaction.
+      const currentMemberships = await Promise.all(
+        membershipSnapshot.docs.map((membership) =>
+          transaction.get(membership.ref),
         ),
-      ),
-    ),
+      );
+      return currentMemberships.some((membership) => {
+        if (!membership.exists()) return false;
+        const data = membership.data();
+        return (
+          data.userId === userId &&
+          data.status === "active" &&
+          firestoreIdVariants(teamId).some(
+            (variant) => String(variant) === String(data.teamId),
+          )
+        );
+      });
+    }),
   );
-  return snapshots.some((snapshot) => !snapshot.empty);
+  return snapshots.some(Boolean);
 }
 
 // creates a Fuse to search a ShortUserInfo list
@@ -477,7 +499,6 @@ export async function getTeamsUserIds(teamId: string): Promise<string[]> {
 }
 
 // Fetch and sort teams into options for the chat team dropdown.
-// Temporarily randomize unread count until we implement it for conversations
 export async function fetchTeamOptions(
   teamIds: string[],
   role: Role,
@@ -497,7 +518,7 @@ export async function fetchTeamOptions(
         name: team.name,
         role,
         memberCount: memberIds.length,
-        unread:0,
+        unread: 0,
       };
     }),
   );

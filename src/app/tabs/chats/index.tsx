@@ -1,4 +1,11 @@
-import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -12,8 +19,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import NewMessageIcon from "@/assets/icons/new_message.svg";
 
-import { router, useFocusEffect } from "expo-router";
+import {
+  router,
+  useFocusEffect,
+  useLocalSearchParams,
+  useRootNavigationState,
+} from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { waitForPendingWrites } from "firebase/firestore";
 
 import TeamDropdown, { type TeamOption } from "@/components/chats/TeamDropdown";
 import MessageRow, {
@@ -21,23 +34,33 @@ import MessageRow, {
 } from "@/components/chats/MessageRow";
 import { formatChatTime } from "@/utils/formatChatTime";
 import { openChannel, openDirectMessage } from "@/utils/chatNavigation";
-import type { Channel, Role } from "@/types";
+import type { Channel, Role, ShortUserInfo } from "@/types";
 import { getProfile } from "@/services/profileService";
-import { auth } from "@/firebase";
+import { auth, db } from "@/firebase";
 import { withTimeout } from "@/utils/withTimeout";
 import {
+  getShortUserInfo,
   fetchTeamOptions,
   getUsersTeams,
+  isUserStaff,
 } from "@/services/teamService";
+import { subscribeToLatestMessage } from "@/services/messageService";
 import {
   convertConvListToMessageRowConvList,
   convertUserChannelsToChannels,
   fetchOrCreateTeamChannelsForUser,
   fetchConversationsForUserAndTeam,
+  getUnreadMessageCount,
+  getUnreadMessageCountsForConversations,
+  getUnreadMessageCountForTeam,
+  subscribeToConversationsForUserAndTeam,
+  type ConversationUnreadCount,
 } from "@/services/conversationService";
 
 // PLACEHOLDER until chats are fetched
 const LOADING = false;
+const EMPTY_CHANNELS: Channel[] = [];
+const EMPTY_CONVERSATIONS: MessageRowConversation[] = [];
 
 // Retry a failed profile load once before showing the error.
 const CHAT_QUERY_RETRIES = 1;
@@ -49,6 +72,66 @@ const PROFILE_LOAD_TIMEOUT_MS = 15_000;
 // newest conversation first
 const byMostRecent = (a: { updatedAt: number }, b: { updatedAt: number }) =>
   b.updatedAt - a.updatedAt;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function getTeamIdFromRouteParams(params: unknown): string | undefined {
+  if (!isRecord(params)) return undefined;
+  const value = params.teamId;
+  if (typeof value === "string") return value;
+  return Array.isArray(value) && typeof value[0] === "string"
+    ? value[0]
+    : undefined;
+}
+
+function findMostRecentChatsTeamId(
+  navigationState: unknown,
+  insideChatsStack = false,
+): string | undefined {
+  if (!isRecord(navigationState) || !Array.isArray(navigationState.routes)) {
+    return undefined;
+  }
+
+  for (const route of [...navigationState.routes].reverse()) {
+    if (!isRecord(route)) continue;
+    const name = typeof route.name === "string" ? route.name : "";
+    const isChatsStack =
+      insideChatsStack || name === "chats" || name.endsWith("/chats");
+    const isChatsIndex =
+      (insideChatsStack && name === "index") ||
+      name === "chats/index" ||
+      name.endsWith("/chats/index");
+
+    if (isChatsIndex) {
+      const teamId = getTeamIdFromRouteParams(route.params);
+      if (teamId) return teamId;
+    }
+
+    const nestedTeamId = findMostRecentChatsTeamId(route.state, isChatsStack);
+    if (nestedTeamId) return nestedTeamId;
+  }
+
+  return undefined;
+}
+
+// Preserve list-item references when a snapshot does not change visible row data.
+function sameMessageRow(
+  previous: MessageRowConversation,
+  next: MessageRowConversation,
+) {
+  return (
+    previous.participantIds === next.participantIds &&
+    previous.participants === next.participants &&
+    previous.isStaff === next.isStaff &&
+    previous.hasMessage === next.hasMessage &&
+    previous.lastSender === next.lastSender &&
+    previous.lastMessage === next.lastMessage &&
+    previous.updatedAt === next.updatedAt &&
+    previous.unread === next.unread
+  );
+}
 
 type Section = "channels" | "messages";
 
@@ -64,7 +147,13 @@ function UnreadMessagesIcon({ count }: { count: number }) {
 }
 
 // channel card for "Admins" and "Team"
-function ChannelCard({ channel, onPress }: { channel: Channel; onPress: () => void }) {
+function ChannelCard({
+  channel,
+  onPress,
+}: {
+  channel: Channel;
+  onPress: () => void;
+}) {
   const time = channel.hasMessage
     ? formatChatTime(channel.updatedAt)
     : null;
@@ -145,16 +234,18 @@ function SectionTab({
       accessibilityState={{ selected: active }}
       accessibilityLabel={
         unread
-          ? `${label}, ${unread} unread ${unread === 1 ? "conversation" : "conversations"}`
+          ? `${label}, ${unread} unread ${unread === 1 ? "message" : "messages"}`
           : label
       }
       onPress={onPress}
-      className={`min-h-[52px] flex-1 flex-row items-center justify-center gap-2 border-b-4 ${active ? "border-brand" : "border-transparent"
-        }`}
+      className={`min-h-[52px] flex-1 flex-row items-center justify-center gap-2 border-b-4 ${
+        active ? "border-brand" : "border-transparent"
+      }`}
     >
       <Text
-        className={`text-[18px] leading-[26px] ${active ? "font-sans-bold text-white" : "font-sans text-ink-muted-dark"
-          }`}
+        className={`text-[18px] leading-[26px] ${
+          active ? "font-sans-bold text-white" : "font-sans text-ink-muted-dark"
+        }`}
       >
         {label}
       </Text>
@@ -214,12 +305,30 @@ function FetchErrorState({
 
 // chat screen
 export default function ChatsScreen() {
+  const queryClient = useQueryClient();
+  const navigationState = useRootNavigationState();
+  const recentChatTeamId = useMemo(
+    () => findMostRecentChatsTeamId(navigationState),
+    [navigationState],
+  );
+  const { teamId: teamIdParam } = useLocalSearchParams<{
+    teamId?: string | string[];
+  }>();
+  const routeTeamId = Array.isArray(teamIdParam)
+    ? teamIdParam[0]
+    : teamIdParam;
   const [section, setSection] = useState<Section>("channels");
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [selectedTeamId, setSelectedTeamId] = useState<string | undefined>();
+  const pendingTeamId = useRef<string | null>(null);
 
   const headerRef = useRef<ComponentRef<typeof View>>(null);
   const [headerBottom, setHeaderBottom] = useState(0);
+
+  const [liveErrorState, setLiveErrorState] = useState<{
+    contextKey: string;
+    source: "conversations" | "latest-write-barrier" | `latest:${string}`;
+    error: Error;
+  } | null>(null);
 
   const uid = auth.currentUser?.uid;
 
@@ -255,11 +364,11 @@ export default function ChatsScreen() {
   });
 
   const {
-    data: teams = [],
+    data: teamOptions = [],
     isLoading: isTeamsLoading,
     isError: isTeamsError,
     error: teamsError,
-  } = useQuery<TeamOption[]>({
+  } = useQuery<Omit<TeamOption, "unread">[]>({
     queryKey: ["chatTeams", profile?.userId],
     enabled: profile !== null,
     queryFn: async () => {
@@ -273,58 +382,546 @@ export default function ChatsScreen() {
   });
 
   const team =
-    teams.find((option) => option.id === selectedTeamId) ?? teams[0];
+    teamOptions.find((option) => option.teamId === routeTeamId) ??
+    teamOptions.find((option) => option.teamId === recentChatTeamId) ??
+    teamOptions[0];
 
-  const { data: conversations = [],
+  const {
+    data: conversationsData,
     isLoading: isConvLoading,
     isError: isConvError,
-    error: conversationsError, } = useQuery<MessageRowConversation[]>({
-      queryKey: ["chatConversations", profile?.userId, team?.teamId],
-      enabled: profile !== null && team !== undefined,
-      queryFn: async () => {
-        if (!profile || !team) {
-          throw new Error("User profile and selected team are required.");
-        }
+    error: conversationsError,
+  } = useQuery<MessageRowConversation[]>({
+    queryKey: ["chatConversations", profile?.userId, team?.teamId],
+    enabled: profile !== null && team !== undefined,
+    queryFn: async () => {
+      if (!profile || !team) {
+        throw new Error("User profile and selected team are required.");
+      }
 
-        const conversationList = await fetchConversationsForUserAndTeam(
-          profile.userId,
-          team.teamId,
-          "dm",
-        );
-        return convertConvListToMessageRowConvList(conversationList);
-      },
-    });
+      const conversationList = await fetchConversationsForUserAndTeam(
+        profile.userId,
+        team.teamId,
+        "dm",
+      );
+      return convertConvListToMessageRowConvList(conversationList);
+    },
+  });
+  const conversations = conversationsData ?? EMPTY_CONVERSATIONS;
 
-  const queryClient = useQueryClient();
   useFocusEffect(
     useCallback(() => {
-      for (const key of ["chatTeams", "chatChannels", "chatConversations"]) {
+      for (const key of [
+        "chatTeams",
+        "chatChannels",
+        "chatConversations",
+        "chatUnreadCounts",
+        "chatOtherTeamUnreadCounts",
+      ]) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
     }, [queryClient]),
   );
 
-  const { data: channels = [],
+  const {
+    data: channelsData,
     isLoading: isChannelsLoading,
-    isFetching: isChannelsFetching,
     isError: isChannelsError,
-    error: channelsError, } = useQuery<Channel[]>({
-      queryKey: ["chatChannels", profile?.userId, team?.teamId],
-      enabled: profile !== null && team !== undefined,
-      queryFn: async () => {
-        if (!profile || !team) {
-          throw new Error("User profile and selected team are required.");
-        }
+    error: channelsError,
+  } = useQuery<Channel[]>({
+    queryKey: ["chatChannels", profile?.userId, team?.teamId],
+    enabled: profile !== null && team !== undefined,
+    queryFn: async () => {
+      if (!profile || !team) {
+        throw new Error("User profile and selected team are required.");
+      }
 
-        const userChannels = await fetchOrCreateTeamChannelsForUser(
-          profile.userId,
-          team.teamId,
-        );
-        return (await convertUserChannelsToChannels(userChannels)).sort(
-          byMostRecent,
-        );
+      const userChannels = await fetchOrCreateTeamChannelsForUser(
+        profile.userId,
+        team.teamId,
+      );
+      return (await convertUserChannelsToChannels(userChannels)).sort(
+        byMostRecent,
+      );
+    },
+  });
+  const channels = channelsData ?? EMPTY_CHANNELS;
+  const liveContextKey = `${profile?.userId ?? ""}:${team?.teamId ?? ""}`;
+  const liveError =
+    liveErrorState?.contextKey === liveContextKey
+      ? liveErrorState.error
+      : null;
+
+  const displayedConversationRefs = useMemo(
+    () => [
+      ...channels.map(({ conversationId }) => ({
+        id: conversationId,
+        type: "group" as const,
+      })),
+      ...conversations.map(({ id }) => ({ id, type: "dm" as const })),
+    ],
+    [channels, conversations],
+  );
+  const conversationRefsKey = JSON.stringify(
+    [...displayedConversationRefs].sort(
+      (a, b) => a.id.localeCompare(b.id) || a.type.localeCompare(b.type),
+    ),
+  );
+  const hasLoadedConversationLists =
+    channelsData !== undefined && conversationsData !== undefined;
+  const {
+    data: unreadConversationCounts = [],
+    isLoading: isUnreadCountsLoading,
+    isError: isUnreadCountsError,
+    error: unreadCountsError,
+  } = useQuery<ConversationUnreadCount[]>({
+    queryKey: [
+      "chatUnreadCounts",
+      profile?.userId,
+      team?.teamId,
+      conversationRefsKey,
+    ],
+    enabled:
+      profile !== null &&
+      team !== undefined &&
+      channelsData !== undefined &&
+      conversationsData !== undefined,
+    queryFn: () =>
+      getUnreadMessageCountsForConversations(displayedConversationRefs),
+  });
+
+  const {
+    data: otherTeamUnreadCounts = [],
+    isLoading: isOtherTeamUnreadLoading,
+    isError: isOtherTeamUnreadError,
+    error: otherTeamUnreadError,
+  } = useQuery<{ teamId: string; unread: number }[]>({
+    queryKey: [
+      "chatOtherTeamUnreadCounts",
+      profile?.userId,
+      team?.teamId,
+      teamOptions.map(({ teamId }) => teamId),
+    ],
+    enabled: profile !== null && team !== undefined && !isTeamsLoading,
+    queryFn: async () => {
+      if (!team) {
+        throw new Error("A selected team is required.");
+      }
+
+      return Promise.all(
+        teamOptions
+          .filter((option) => option.teamId !== team.teamId)
+          .map(async (option) => ({
+            teamId: option.teamId,
+            unread: await getUnreadMessageCountForTeam(option.teamId),
+          })),
+      );
+    },
+  });
+
+  const unreadByConversationId = new Map(
+    unreadConversationCounts.map(({ conversationId, unread }) => [
+      conversationId,
+      unread,
+    ]),
+  );
+  const displayedChannels = channels.map((channel) => ({
+    ...channel,
+    unread: unreadByConversationId.get(channel.conversationId) ?? 0,
+  }));
+  const displayedConversations = conversations.map((conversation) => ({
+    ...conversation,
+    unread: unreadByConversationId.get(conversation.id) ?? 0,
+  }));
+  const channelUnreadCount = unreadConversationCounts
+    .filter(({ type }) => type === "group")
+    .reduce((total, { unread }) => total + unread, 0);
+  const messageUnreadCount = unreadConversationCounts
+    .filter(({ type }) => type === "dm")
+    .reduce((total, { unread }) => total + unread, 0);
+  const selectedTeamUnreadCount = unreadConversationCounts.reduce(
+    (total, { unread }) => total + unread,
+    0,
+  );
+  const otherTeamUnreadById = new Map(
+    otherTeamUnreadCounts.map(({ teamId, unread }) => [teamId, unread]),
+  );
+  const teams: TeamOption[] = teamOptions.map((option) => ({
+    ...option,
+    unread:
+      option.teamId === team?.teamId
+        ? selectedTeamUnreadCount
+        : (otherTeamUnreadById.get(option.teamId) ?? 0),
+  }));
+
+  // Restore a prior Chats route first; use unread counts only when history has no valid team.
+  useEffect(() => {
+    const urlTeam = teamOptions.find((option) => option.teamId === routeTeamId);
+    if (urlTeam) {
+      pendingTeamId.current = null;
+      return;
+    }
+
+    if (pendingTeamId.current !== null) return;
+
+    const recentTeam = teamOptions.find(
+      (option) => option.teamId === recentChatTeamId,
+    );
+    if (recentTeam) {
+      pendingTeamId.current = recentTeam.teamId;
+      router.setParams({ teamId: recentTeam.teamId });
+      return;
+    }
+
+    if (
+      teamOptions.length === 0 ||
+      isTeamsLoading ||
+      isTeamsError ||
+      isConvLoading ||
+      isConvError ||
+      isChannelsLoading ||
+      isChannelsError ||
+      isUnreadCountsLoading ||
+      isOtherTeamUnreadLoading ||
+      isUnreadCountsError ||
+      isOtherTeamUnreadError
+    ) {
+      return;
+    }
+
+    const mostUnreadTeam = teams.reduce<TeamOption | undefined>(
+      (mostUnread, option) =>
+        !mostUnread || option.unread > mostUnread.unread ? option : mostUnread,
+      undefined,
+    );
+    if (!mostUnreadTeam) return;
+
+    pendingTeamId.current = mostUnreadTeam.teamId;
+    router.setParams({ teamId: mostUnreadTeam.teamId });
+  }, [
+    isChannelsError,
+    isChannelsLoading,
+    isConvError,
+    isConvLoading,
+    isOtherTeamUnreadError,
+    isOtherTeamUnreadLoading,
+    isTeamsError,
+    isTeamsLoading,
+    isUnreadCountsError,
+    isUnreadCountsLoading,
+    recentChatTeamId,
+    routeTeamId,
+    teamOptions,
+    teams,
+  ]);
+
+  // Keep the DM list in sync with conversation metadata without replacing unchanged rows.
+  useEffect(() => {
+    if (!profile || !team) return;
+
+    let active = true;
+    let updateSequence = 0;
+    const userProfiles = new Map<string, ShortUserInfo>();
+    const getCachedUserProfile = async (userId: string) => {
+      const cachedProfile = userProfiles.get(userId);
+      if (cachedProfile) return cachedProfile;
+      const userProfile = await getShortUserInfo(userId);
+      userProfiles.set(userId, userProfile);
+      return userProfile;
+    };
+    const unsubscribe = subscribeToConversationsForUserAndTeam(
+      profile.userId,
+      team.teamId,
+      "dm",
+      async (conversationList) => {
+        const sequence = ++updateSequence;
+        try {
+          const previousRows = new Map(
+            (
+              queryClient.getQueryData<MessageRowConversation[]>([
+                "chatConversations",
+                profile.userId,
+                team.teamId,
+              ]) ?? []
+            ).map((row) => [row.id, row]),
+          );
+          const rows = await Promise.all(
+            conversationList.map(async (conversation) => {
+              const previous = previousRows.get(conversation.id);
+              let participantIds = previous?.participantIds;
+              let participants = previous?.participants;
+              if (!participantIds || !participants) {
+                const participantProfiles = (
+                  await Promise.all(
+                    conversation.participantIds.map(getCachedUserProfile),
+                  )
+                ).sort((a, b) => a.name.localeCompare(b.name));
+                participantIds = participantProfiles.map(
+                  (participant) => participant.userId,
+                );
+                participants = participantProfiles.map(
+                  (participant) => participant.name,
+                );
+              }
+              const sender = conversation.lastMessageSenderId
+                ? await getCachedUserProfile(
+                    conversation.lastMessageSenderId,
+                  )
+                : null;
+
+              const row = {
+                id: conversation.id,
+                participantIds,
+                participants,
+                isStaff: sender ? isUserStaff(sender) : false,
+                hasMessage:
+                  conversation.lastMessageAt !== null &&
+                  conversation.lastMessageSenderId !== null,
+                lastSender: sender?.name ?? "",
+                lastMessage: conversation.lastMessageText ?? "",
+                updatedAt: conversation.lastMessageAt?.getTime() ?? 0,
+                unread: previous?.unread ?? 0,
+              };
+              return previous && sameMessageRow(previous, row)
+                ? previous
+                : row;
+            }),
+          );
+          if (active && sequence === updateSequence) {
+            setLiveErrorState((current) =>
+              current?.contextKey === liveContextKey &&
+              current.source === "conversations"
+                ? null
+                : current,
+            );
+            const sortedRows = rows.sort(byMostRecent);
+            const currentRows = queryClient.getQueryData<
+              MessageRowConversation[]
+            >(["chatConversations", profile.userId, team.teamId]);
+            if (
+              currentRows?.length !== sortedRows.length ||
+              !currentRows?.every((row, index) => row === sortedRows[index])
+            ) {
+              queryClient.setQueryData(
+                ["chatConversations", profile.userId, team.teamId],
+                sortedRows,
+              );
+            }
+          }
+        } catch (error) {
+          if (!active) return;
+          const listenerError =
+            error instanceof Error
+              ? error
+              : new Error("Unable to process conversation updates.");
+          console.error("Chat conversation update failed:", listenerError);
+          setLiveErrorState({
+            contextKey: liveContextKey,
+            source: "conversations",
+            error: listenerError,
+          });
+        }
       },
-    });
+      (error) => {
+        if (!active) return;
+        console.error("Chat conversation listener failed:", error);
+        setLiveErrorState({
+          contextKey: liveContextKey,
+          source: "conversations",
+          error,
+        });
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [liveContextKey, profile, queryClient, team]);
+
+  // Subscribe to each visible conversation so previews and unread counts update independently.
+  useEffect(() => {
+    if (!profile || !team || !hasLoadedConversationLists) return;
+
+    let active = true;
+    const unsubscribes: (() => void)[] = [];
+    const refs = JSON.parse(conversationRefsKey) as {
+      id: string;
+      type: "dm" | "group";
+    }[];
+    const unreadCountsQueryKey = [
+      "chatUnreadCounts",
+      profile.userId,
+      team.teamId,
+      conversationRefsKey,
+    ] as const;
+
+    const subscribeToConversation = ({
+      id,
+      type,
+    }: (typeof refs)[number]) => {
+      let isInitialSnapshot = true;
+      let updateSequence = 0;
+      const unsubscribe = subscribeToLatestMessage(
+        id,
+        async (message) => {
+          const sequence = ++updateSequence;
+          try {
+            const sender = message
+              ? await getShortUserInfo(message.senderId)
+              : null;
+            if (!active || sequence !== updateSequence) return;
+
+            setLiveErrorState((current) =>
+              current?.contextKey === liveContextKey &&
+              current.source === `latest:${id}`
+                ? null
+                : current,
+            );
+
+            if (type === "dm") {
+              queryClient.setQueryData<MessageRowConversation[]>(
+                ["chatConversations", profile.userId, team.teamId],
+                (rows) =>
+                  rows
+                    ?.map((row) =>
+                      row.id === id
+                        ? {
+                            ...row,
+                            isStaff: sender ? isUserStaff(sender) : false,
+                            hasMessage: message !== null,
+                            lastSender: sender?.name ?? "",
+                            lastMessage: message?.text ?? "",
+                            updatedAt: message?.timeSent.getTime() ?? 0,
+                          }
+                        : row,
+                    )
+                    .sort(byMostRecent),
+              );
+            } else {
+              queryClient.setQueryData<Channel[]>(
+                ["chatChannels", profile.userId, team.teamId],
+                (rows) =>
+                  rows
+                    ?.map((channel) =>
+                      channel.conversationId === id
+                        ? {
+                            ...channel,
+                            hasMessage: message !== null,
+                            lastSender: sender?.name ?? "",
+                            lastMessage: message?.text ?? "",
+                            updatedAt: message?.timeSent.getTime() ?? 0,
+                          }
+                        : channel,
+                    )
+                    .sort(byMostRecent),
+              );
+            }
+
+            if (!isInitialSnapshot) {
+              const unread = await getUnreadMessageCount(id);
+              if (!active || sequence !== updateSequence) return;
+              const currentCounts =
+                queryClient.getQueryData<ConversationUnreadCount[]>(
+                  unreadCountsQueryKey,
+                );
+              if (currentCounts) {
+                const nextCounts = currentCounts.map((count) =>
+                  count.conversationId === id ? { ...count, unread } : count,
+                );
+                if (
+                  nextCounts.some(
+                    (count, index) => count !== currentCounts[index],
+                  )
+                ) {
+                  queryClient.setQueryData(
+                    unreadCountsQueryKey,
+                    nextCounts,
+                  );
+                }
+              } else {
+                void queryClient.invalidateQueries({
+                  queryKey: unreadCountsQueryKey,
+                });
+              }
+            }
+            isInitialSnapshot = false;
+          } catch (error) {
+            if (!active) return;
+            const listenerError =
+              error instanceof Error
+                ? error
+                : new Error("Unable to process latest-message updates.");
+            console.error("Latest-message listener failed:", id, listenerError);
+            setLiveErrorState({
+              contextKey: liveContextKey,
+              source: `latest:${id}`,
+              error: listenerError,
+            });
+          }
+        },
+        (error) => {
+          if (!active) return;
+          console.error("Latest-message listener failed:", id, error);
+          setLiveErrorState({
+            contextKey: liveContextKey,
+            source: `latest:${id}`,
+            error,
+          });
+        },
+      );
+      unsubscribes.push(unsubscribe);
+    };
+
+    // The conversation list can expose local writes before the server commits
+    // them; wait so message rules can read the committed parent document.
+    void waitForPendingWrites(db)
+      .then(() => {
+        if (!active) return;
+        setLiveErrorState((current) =>
+          current?.contextKey === liveContextKey &&
+          current.source === "latest-write-barrier"
+            ? null
+            : current,
+        );
+        refs.forEach(subscribeToConversation);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        const listenerError =
+          error instanceof Error
+            ? error
+            : new Error("Unable to wait for Firestore writes to complete.");
+        console.error(
+          "Unable to start latest-message listeners after Firestore writes:",
+          listenerError,
+        );
+        setLiveErrorState({
+          contextKey: liveContextKey,
+          source: "latest-write-barrier",
+          error: listenerError,
+        });
+      });
+
+    return () => {
+      active = false;
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
+    };
+  }, [
+    conversationRefsKey,
+    hasLoadedConversationLists,
+    liveContextKey,
+    profile,
+    queryClient,
+    team,
+  ]);
+
+  // Surface background query failures in the console for easier diagnosis.
+  useEffect(() => {
+    if (isProfileError && profileError) {
+      console.error("Chat profile query failed:", profileError);
+    }
+  }, [isProfileError, profileError]);
 
   useEffect(() => {
     if (isTeamsError && teamsError) {
@@ -345,19 +942,36 @@ export default function ChatsScreen() {
   }, [isChannelsError, channelsError]);
 
   useEffect(() => {
-    if (isProfileError && profileError) {
-      console.error("Chat profile query failed:", profileError);
+    if (isUnreadCountsError && unreadCountsError) {
+      console.error("Chat unread counts query failed:", unreadCountsError);
     }
-  }, [isProfileError, profileError]);
+  }, [isUnreadCountsError, unreadCountsError]);
+
+  useEffect(() => {
+    if (isOtherTeamUnreadError && otherTeamUnreadError) {
+      console.error(
+        "Other team unread counts query failed:",
+        otherTeamUnreadError,
+      );
+    }
+  }, [isOtherTeamUnreadError, otherTeamUnreadError]);
 
   const isPageLoading =
     isProfileLoading ||
     isTeamsLoading ||
     isConvLoading ||
     isChannelsLoading ||
-    // Refetches (e.g. reopening Chats) update the list in place; only block the screen
-    // while there are no channels to show yet.
-    (isChannelsFetching && channels.length === 0);
+    isUnreadCountsLoading ||
+    isOtherTeamUnreadLoading;
+  const isTeamSelectionPending =
+    teamOptions.length > 0 &&
+    !teamOptions.some((option) => option.teamId === routeTeamId) &&
+    !teamOptions.some((option) => option.teamId === recentChatTeamId) &&
+    !isTeamsError &&
+    !isConvError &&
+    !isChannelsError &&
+    !isUnreadCountsError &&
+    !isOtherTeamUnreadError;
 
   const emptyState = (message: string) =>
     LOADING ? (
@@ -439,17 +1053,18 @@ export default function ChatsScreen() {
         <SectionTab
           label="Channels"
           active={section === "channels"}
+          unread={channelUnreadCount}
           onPress={() => setSection("channels")}
         />
         <SectionTab
           label="Messages"
-          unread={conversations.filter((c) => c.unread > 0).length}
+          unread={messageUnreadCount}
           active={section === "messages"}
           onPress={() => setSection("messages")}
         />
       </View>
 
-      {isPageLoading ? (
+      {isPageLoading || isTeamSelectionPending ? (
         <View className="flex-1 items-center justify-center">
           <Text className="font-sans text-[18px] leading-[26px] text-ink-muted-dark">
             Loading...
@@ -459,6 +1074,21 @@ export default function ChatsScreen() {
         <FetchErrorState title="Unable to load your profile" error={profileError} />
       ) : isTeamsError ? (
         <FetchErrorState title="Unable to load teams" error={teamsError} />
+      ) : isOtherTeamUnreadError ? (
+        <FetchErrorState
+          title="Unable to load team unread counts"
+          error={otherTeamUnreadError}
+        />
+      ) : liveError ? (
+        <FetchErrorState
+          title="Unable to keep chats updated"
+          error={liveError}
+        />
+      ) : isUnreadCountsError ? (
+        <FetchErrorState
+          title="Unable to load unread message counts"
+          error={unreadCountsError}
+        />
       ) : section === "channels" && isChannelsError ? (
         <FetchErrorState title="Unable to load channels" error={channelsError} />
       ) : section === "messages" && isConvError ? (
@@ -470,7 +1100,7 @@ export default function ChatsScreen() {
         <NoTeamState />
       ) : section === "channels" ? (
         <FlatList
-          data={LOADING ? [] : channels}
+          data={LOADING ? [] : displayedChannels}
           keyExtractor={(c) => c.id}
           renderItem={({ item }) => (
             <ChannelCard
@@ -491,7 +1121,7 @@ export default function ChatsScreen() {
         />
       ) : (
         <FlatList
-          data={LOADING ? [] : conversations}
+          data={LOADING ? [] : displayedConversations}
           keyExtractor={(c) => c.id}
           renderItem={({ item }) => {
             // Only the other people: the row and the chat header leave out the current user.
@@ -548,7 +1178,11 @@ export default function ChatsScreen() {
           teams={teams}
           selectedId={team.id}
           onSelect={(id) => {
-            setSelectedTeamId(id);
+            const selectedTeam = teamOptions.find((option) => option.id === id);
+            if (selectedTeam) {
+              pendingTeamId.current = selectedTeam.teamId;
+              router.setParams({ teamId: selectedTeam.teamId });
+            }
             setDropdownOpen(false);
           }}
           onClose={() => setDropdownOpen(false)}

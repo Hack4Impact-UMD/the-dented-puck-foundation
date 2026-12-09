@@ -1,7 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { auth, db } from '@/firebase';
-import { Invitation, InvitationWithId, UserToTeam } from '@/types';
+import { Invitation, InvitationWithId } from '@/types';
+import { addUserToTeamGroupChats } from '@/services/conversationService';
+import { addUserToTeam, getShortUserInfo, isUserStaff } from '@/services/teamService';
 
 const PENDING_INVITE_KEY = 'pendingInviteToken';
 
@@ -29,13 +31,10 @@ export async function acceptInvitation(token: string): Promise<string> {
   const invitation = await getInvitation(token);
   if (!invitation) throw new Error('This invite is no longer valid.');
 
-  const membership: UserToTeam = {
-    userId: user.uid,
-    teamId: invitation.teamId,
-    status: 'active',
-    invitationId: invitation.id,
-  };
-  await setDoc(doc(db, 'UserToTeam', `${user.uid}_${invitation.teamId}`), membership);
+  await addUserToTeam(user.uid, invitation.teamId, 'active', invitation.id);
+  if (isUserStaff(await getShortUserInfo(user.uid))) {
+    await addUserToTeamGroupChats(user.uid, invitation.teamId);
+  }
   await updateDoc(doc(db, 'Invitations', invitation.id), { status: 'active' });
   await clearPendingInvite();
   return invitation.teamId;

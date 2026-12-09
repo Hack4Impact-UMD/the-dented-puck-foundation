@@ -3,16 +3,23 @@ import {
   doc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
-  setDoc,
+  runTransaction,
+  serverTimestamp,
+  type QueryDocumentSnapshot,
+  type Unsubscribe,
+  writeBatch,
   where,
 } from "firebase/firestore";
-import { db } from "@/firebase";
+import { auth, db } from "@/firebase";
 import type { MessageRowConversation } from "@/components/chats/MessageRow";
+import { createNotification } from "@/services/notificationService";
 import {
   firestoreIdVariants,
   getShortUserInfo,
+  isUserInTeam,
   getTeamsUserIds,
   isUserStaff,
 } from "@/services/teamService";
@@ -22,7 +29,52 @@ import type {
   ConversationWithId,
   MessageWithId,
   UserChannels,
+  UserReadStamp,
 } from "@/types";
+
+export class DuplicateConversationError extends Error {
+  constructor() {
+    super(
+      "A conversation with this set of people already exists, please find it in your messages list.",
+    );
+    this.name = "DuplicateConversationError";
+  }
+}
+
+function mapConversationDocument(
+  conversationSnapshot: QueryDocumentSnapshot,
+): ConversationWithId {
+  const conversation = conversationSnapshot.data({
+    serverTimestamps: "estimate",
+  });
+  const createdAt = timestampToDate(conversation.createdAt);
+  if (!createdAt) {
+    throw new Error(
+      `Conversation ${conversationSnapshot.id} has no valid createdAt.`,
+    );
+  }
+  if (!Array.isArray(conversation.participantIds)) {
+    throw new Error(
+      `Conversation ${conversationSnapshot.id} has invalid participantIds.`,
+    );
+  }
+
+  const lastMessageAt = timestampToDate(conversation.lastMessageAt);
+  return {
+    id: conversationSnapshot.id,
+    teamId: String(conversation.teamId),
+    type: conversation.type,
+    participantIds: conversation.participantIds.map(String),
+    ...(conversation.channelKind === "admins" ||
+    conversation.channelKind === "team"
+      ? { channelKind: conversation.channelKind }
+      : {}),
+    lastMessageAt,
+    lastMessageSenderId: conversation.lastMessageSenderId ?? null,
+    lastMessageText: conversation.lastMessageText ?? null,
+    createdAt,
+  };
+}
 
 // Fetch the user's conversations of a given type for a team.
 export async function fetchConversationsForUserAndTeam(
@@ -54,24 +106,61 @@ export async function fetchConversationsForUserAndTeam(
   );
 
   const conversations = [...documentsById.values()].map(
-    (conversationSnapshot) => {
-      const conversation = conversationSnapshot.data();
-      return {
-        id: String(
-          conversation.conversationId ??
-            conversationSnapshot.id.replace(/^conversation_/, ""),
-        ),
-        teamId: String(conversation.teamId),
-        type: conversation.type,
-        participantIds: conversation.participantIds.map(String),
-        ...(conversation.channelKind === "admins" ||
-        conversation.channelKind === "team"
-          ? { channelKind: conversation.channelKind }
-          : {}),
-      };
-    },
+    mapConversationDocument,
   );
   return conversations;
+}
+
+// Listen for conversation creation, membership, and latest-message metadata changes.
+export function subscribeToConversationsForUserAndTeam(
+  userId: string,
+  teamId: string,
+  type: ConversationType,
+  onConversations: (conversations: ConversationWithId[]) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  const teamIdVariants = firestoreIdVariants(teamId);
+  const snapshotsByTeamId = new Map<
+    string | number,
+    Map<string, QueryDocumentSnapshot>
+  >();
+  const unsubscribes = teamIdVariants.map((firestoreTeamId) =>
+    onSnapshot(
+      query(
+        collection(db, "Conversations"),
+        where("teamId", "==", firestoreTeamId),
+        where("type", "==", type),
+        where("participantIds", "array-contains", userId),
+      ),
+      (snapshot) => {
+        snapshotsByTeamId.set(
+          firestoreTeamId,
+          new Map(snapshot.docs.map((conversation) => [conversation.id, conversation])),
+        );
+        if (snapshotsByTeamId.size !== teamIdVariants.length) return;
+
+        const documentsById = new Map(
+          [...snapshotsByTeamId.values()].flatMap((snapshot) => [
+            ...snapshot.entries(),
+          ]),
+        );
+        try {
+          onConversations(
+            [...documentsById.values()].map(mapConversationDocument),
+          );
+        } catch (error) {
+          onError(
+            error instanceof Error
+              ? error
+              : new Error("Unable to map conversation updates."),
+          );
+        }
+      },
+      onError,
+    ),
+  );
+
+  return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
 }
 
 // Build chat-list rows from conversations and their latest message activity.
@@ -80,14 +169,13 @@ export async function convertConvListToMessageRowConvList(
 ): Promise<MessageRowConversation[]> {
   const rows = await Promise.all(
     conversations.map(async (conversation) => {
-      // Messages are nested under the Firestore document, whose ID has a prefix.
+      // Messages are nested under the conversation's Firestore document.
       const messagesRef = collection(
         db,
         "Conversations",
-        `conversation_${conversation.id}`,
+        conversation.id,
         "messages",
       );
-      // Fetch each participant's profile and newest message concurrently.
       const participants = await Promise.all(
         conversation.participantIds.map(async (participantId) => {
           const [userInfo, messagesSnapshot] = await Promise.all([
@@ -194,38 +282,349 @@ export async function createConversation(
     );
   }
 
-  const generatedId = doc(collection(db, "Conversations")).id;
-  const conversationId = generatedId;
+  if (
+    type === "dm" &&
+    (await hasExistingDirectConversation(teamId, participantIds))
+  ) {
+    throw new DuplicateConversationError();
+  }
+
+  const conversationId = doc(collection(db, "Conversations")).id;
+  const createdAt = new Date();
 
   const conversation: ConversationWithId = {
     id: conversationId,
     teamId: String(teamId),
     type,
     participantIds: participantIds.map(String),
+    lastMessageAt: null,
+    lastMessageSenderId: null,
+    lastMessageText: null,
+    createdAt,
     ...(channelKind ? { channelKind } : {}),
   };
-  await setDoc(doc(db, "Conversations", `conversation_${conversationId}`), {
-    conversationId,
+  const batch = writeBatch(db);
+  batch.set(doc(db, "Conversations", conversationId), {
     teamId: String(teamId),
     participantIds: participantIds.map(String),
     type,
+    lastMessageAt: null,
+    lastMessageSenderId: null,
+    lastMessageText: null,
+    createdAt: serverTimestamp(),
     ...(channelKind ? { channelKind } : {}),
   });
+  const initialLastReadAt: UserReadStamp = new Date(0);
+  for (const participantId of new Set(participantIds.map(String))) {
+    batch.set(
+      doc(db, "Users", participantId, "ConversationStates", conversationId),
+      { lastReadAt: initialLastReadAt },
+    );
+  }
+  await batch.commit();
+
+  const notificationRecipientIds = [...new Set(conversation.participantIds)];
+  await Promise.all(
+    notificationRecipientIds.map((userId) =>
+      createNotification(
+        userId,
+        "message",
+        "A new conversation has been created!",
+        `Conversation ${conversationId} has just been created for you. Feel free to chat with teammates and get to know everyone!`,
+        conversationId,
+        String(teamId),
+        1,
+      ),
+    ),
+  );
 
   return conversation;
+}
+
+// Add an active team member to an existing group conversation.
+export async function addUserToGroupConversation(
+  userId: string,
+  conversationId: string,
+): Promise<void> {
+  const conversationRef = doc(db, "Conversations", conversationId);
+
+  await runTransaction(db, async (transaction) => {
+    const conversationSnapshot = await transaction.get(conversationRef);
+    if (!conversationSnapshot.exists()) {
+      throw new Error(`Conversation ${conversationId} does not exist.`);
+    }
+
+    const conversation = conversationSnapshot.data();
+    if (conversation.type !== "group") {
+      throw new Error(`Conversation ${conversationId} is not a group chat.`);
+    }
+
+    const teamId = String(conversation.teamId ?? "");
+    if (!teamId || !(await isUserInTeam(userId, teamId, transaction))) {
+      throw new Error(
+        `User ${userId} is not an active member of the conversation's team.`,
+      );
+    }
+
+    if (!Array.isArray(conversation.participantIds)) {
+      throw new Error(
+        `Conversation ${conversationId} has invalid participantIds.`,
+      );
+    }
+
+    const participantIds = conversation.participantIds.map(String);
+    if (!participantIds.includes(userId)) {
+      transaction.update(conversationRef, {
+        participantIds: [...participantIds, userId],
+      });
+    }
+  });
+}
+
+// Add a joining staff member to the team's group channel and every admin channel.
+export async function addUserToTeamGroupChats(
+  userId: string,
+  teamId: string,
+): Promise<void> {
+  const snapshots = await Promise.all(
+    firestoreIdVariants(teamId).map((firestoreTeamId) =>
+      getDocs(
+        query(
+          collection(db, "Conversations"),
+          where("teamId", "==", firestoreTeamId),
+          where("type", "==", "group"),
+        ),
+      ),
+    ),
+  );
+  const conversationsById = new Map(
+    snapshots.flatMap((snapshot) =>
+      snapshot.docs.map((conversation) => [conversation.id, conversation]),
+    ),
+  );
+  const conversations = [...conversationsById.values()];
+  const teamChannel = conversations.find(
+    (conversation) => conversation.data().channelKind === "team",
+  );
+  const adminChannels = conversations.filter(
+    (conversation) => conversation.data().channelKind === "admins",
+  );
+
+  if (teamChannel) {
+    await addUserToGroupConversation(userId, teamChannel.id);
+  }
+  await Promise.all(
+    adminChannels.map((channel) =>
+      addUserToGroupConversation(userId, channel.id),
+    ),
+  );
+}
+
+function timestampToDate(value: unknown): Date | null {
+  if (value instanceof Date) return value;
+  if (value === null || typeof value !== "object" || !("toDate" in value)) {
+    return null;
+  }
+  const toDate = value.toDate;
+  if (typeof toDate !== "function") return null;
+  const date = toDate.call(value);
+  return date instanceof Date ? date : null;
+}
+
+export async function markConversationRead(
+  conversationId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("You need to be signed in.");
+
+  const userId = user.uid;
+  const conversationRef = doc(db, "Conversations", conversationId);
+  const stateRef = doc(
+    db,
+    "Users",
+    userId,
+    "ConversationStates",
+    conversationId,
+  );
+
+  await runTransaction(db, async (transaction) => {
+    const conversationSnapshot = await transaction.get(conversationRef);
+    if (!conversationSnapshot.exists()) {
+      throw new Error(`Conversation ${conversationId} does not exist.`);
+    }
+
+    const participantIds = conversationSnapshot.data().participantIds;
+    if (
+      !Array.isArray(participantIds) ||
+      !participantIds.map(String).includes(userId)
+    ) {
+      throw new Error(
+        `User ${userId} is not a participant in conversation ${conversationId}.`,
+      );
+    }
+
+    const stateSnapshot = await transaction.get(stateRef);
+    if (!stateSnapshot.exists()) {
+      transaction.set(stateRef, { lastReadAt: serverTimestamp() });
+      return;
+    }
+
+    transaction.update(stateRef, { lastReadAt: serverTimestamp() });
+  });
+}
+
+// Count messages newer than the signed-in user's read timestamp.
+export async function getUnreadMessageCount(
+  conversationId: string,
+): Promise<number> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("You need to be signed in.");
+
+  const userId = user.uid;
+  const conversationRef = doc(db, "Conversations", conversationId);
+  const stateRef = doc(
+    db,
+    "Users",
+    userId,
+    "ConversationStates",
+    conversationId,
+  );
+
+  return runTransaction(db, async (transaction) => {
+    const [conversationSnapshot, stateSnapshot] = await Promise.all([
+      transaction.get(conversationRef),
+      transaction.get(stateRef),
+    ]);
+    if (!conversationSnapshot.exists()) {
+      throw new Error(`Conversation ${conversationId} does not exist.`);
+    }
+
+    const participantIds = conversationSnapshot.data().participantIds;
+    if (
+      !Array.isArray(participantIds) ||
+      !participantIds.map(String).includes(userId)
+    ) {
+      throw new Error(
+        `User ${userId} is not a participant in conversation ${conversationId}.`,
+      );
+    }
+
+    const lastReadAtValue = stateSnapshot.exists()
+      ? timestampToDate(stateSnapshot.data().lastReadAt)
+      : new Date(0);
+    if (!lastReadAtValue) {
+      throw new Error(
+        `Conversation state for user ${userId} and conversation ${conversationId} has no valid lastReadAt.`,
+      );
+    }
+    const lastReadAt: UserReadStamp = lastReadAtValue;
+
+    const messageDocuments = await getDocs(
+      collection(db, "Conversations", conversationId, "messages"),
+    );
+    const messages = await Promise.all(
+      messageDocuments.docs.map((message) => transaction.get(message.ref)),
+    );
+
+    return messages.reduce((unreadCount, message) => {
+      if (!message.exists()) return unreadCount;
+
+      const timeSent = timestampToDate(message.data().timeSent);
+      if (!timeSent) {
+        throw new Error(
+          `Message ${message.id} in conversation ${conversationId} has no valid timeSent.`,
+        );
+      }
+
+      return timeSent.getTime() > lastReadAt.getTime()
+        ? unreadCount + 1
+        : unreadCount;
+    }, 0);
+  });
+}
+
+export type ConversationUnreadCount = {
+  conversationId: string;
+  type: ConversationType;
+  unread: number;
+};
+
+export async function getUnreadMessageCountsForConversations(
+  conversations: Pick<ConversationWithId, "id" | "type">[],
+): Promise<ConversationUnreadCount[]> {
+  return Promise.all(
+    conversations.map(async ({ id, type }) => ({
+      conversationId: id,
+      type,
+      unread: await getUnreadMessageCount(id),
+    })),
+  );
+}
+
+export async function getUnreadMessageCountForTeam(
+  teamId: string,
+): Promise<number> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("You need to be signed in.");
+
+  const [groupConversations, directConversations] = await Promise.all([
+    fetchConversationsForUserAndTeam(user.uid, teamId, "group"),
+    fetchConversationsForUserAndTeam(user.uid, teamId, "dm"),
+  ]);
+  const conversationCounts = await Promise.all(
+    [...groupConversations, ...directConversations].map((conversation) =>
+      getUnreadMessageCount(conversation.id),
+    ),
+  );
+  return conversationCounts.reduce((total, count) => total + count, 0);
 }
 
 function sameParticipantSet(
   participantIds: string[],
   expectedParticipantIds: string[],
 ): boolean {
-  const participants = new Set(participantIds);
+  const participants = new Set(participantIds.map(String));
+  const expectedParticipants = new Set(expectedParticipantIds.map(String));
   return (
-    participants.size === expectedParticipantIds.length &&
-    expectedParticipantIds.every((participantId) =>
+    participants.size === expectedParticipants.size &&
+    [...expectedParticipants].every((participantId) =>
       participants.has(participantId),
     )
   );
+}
+
+async function hasExistingDirectConversation(
+  teamId: string,
+  participantIds: string[],
+): Promise<boolean> {
+  const expectedParticipantIds = [...new Set(participantIds.map(String))];
+  if (expectedParticipantIds.length === 0) return false;
+
+  const snapshots = await Promise.all(
+    firestoreIdVariants(teamId).map((firestoreTeamId) =>
+      getDocs(
+        query(
+          collection(db, "Conversations"),
+          where("teamId", "==", firestoreTeamId),
+          where("type", "==", "dm"),
+          where("participantIds", "array-contains", expectedParticipantIds[0]),
+        ),
+      ),
+    ),
+  );
+  const conversationsById = new Map(
+    snapshots.flatMap((snapshot) =>
+      snapshot.docs.map((conversation) => [conversation.id, conversation]),
+    ),
+  );
+
+  return [...conversationsById.values()].some((conversation) => {
+    const existingParticipantIds = conversation.data().participantIds;
+    return (
+      Array.isArray(existingParticipantIds) &&
+      sameParticipantSet(existingParticipantIds, expectedParticipantIds)
+    );
+  });
 }
 
 // Separate team and staff channels by their intended membership.
@@ -338,7 +737,7 @@ async function fetchLatestConversationMessage(
       collection(
         db,
         "Conversations",
-        `conversation_${conversationId}`,
+        conversationId,
         "messages",
       ),
       orderBy("timeSent", "desc"),

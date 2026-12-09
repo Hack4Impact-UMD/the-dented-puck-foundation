@@ -1,8 +1,19 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { collection, collectionGroup, getDocs, query, where } from 'firebase/firestore';
+import {
+  arrayUnion,
+  collection,
+  collectionGroup,
+  doc,
+  getDocs,
+  query,
+  runTransaction,
+  serverTimestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
 import { auth, db } from '@/firebase';
 import { getEvent, getEventsForTeamIds, getTeamByTeamId } from '@/services/eventService';
-import { EventWithId } from '@/types';
+import { EventWithId, NotificationType } from '@/types';
 
 // A list item is an event. read is true once the user has opened it.
 export type EventNotification = EventWithId & {
@@ -88,6 +99,89 @@ async function withTeamNames(
 // so one account never sees another account's cached notifications.
 export function notificationsKey() {
   return ['notifications', auth.currentUser?.uid ?? 'signed-out'];
+}
+
+export async function createNotification(
+  userId: string,
+  type: NotificationType,
+  title: string,
+  body: string,
+  relatedId?: string,
+  teamId?: string,
+  unreadCount?: number,
+): Promise<string> {
+  const notificationRef = doc(collection(db, 'Notifications'));
+  const userRef = doc(db, 'Users', userId);
+  const now = serverTimestamp();
+
+  await runTransaction(db, async (transaction) => {
+    const userSnapshot = await transaction.get(userRef);
+    if (!userSnapshot.exists()) {
+      throw new Error(`User ${userId} does not exist.`);
+    }
+
+    transaction.set(notificationRef, {
+      notificationId: notificationRef.id,
+      userId,
+      type,
+      title,
+      body,
+      ...(relatedId !== undefined ? { relatedId } : {}),
+      ...(teamId !== undefined ? { teamId } : {}),
+      ...(unreadCount !== undefined ? { unreadCount } : {}),
+      read: false,
+      createdAt: now,
+      updatedAt: now,
+      readAt: null,
+    });
+    transaction.update(userRef, {
+      notifications: arrayUnion(notificationRef.id),
+    });
+  });
+
+  return notificationRef.id;
+}
+
+export async function updateConversationMessageNotification(
+  userId: string,
+  conversationId: string,
+  teamId: string,
+  senderId: string,
+  text: string,
+  timeSent: Date,
+): Promise<void> {
+  const title = `New message received in conversation ${conversationId}`;
+  const body = `${senderId} sent the message ${text} to conversation ${conversationId} at ${timeSent.toISOString()}`;
+  const notifications = await getDocs(
+    query(
+      collection(db, 'Notifications'),
+      where('relatedId', '==', conversationId),
+    ),
+  );
+  const existingNotification = notifications.docs.find((notification) => {
+    const data = notification.data();
+    return data.userId === userId && data.type === 'message';
+  });
+
+  if (!existingNotification) {
+    await createNotification(
+      userId,
+      'message',
+      title,
+      body,
+      conversationId,
+      teamId,
+      1,
+    );
+    return;
+  }
+
+  await updateDoc(existingNotification.ref, {
+    title,
+    body,
+    read: false,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function getNotifications(): Promise<EventNotification[]> {

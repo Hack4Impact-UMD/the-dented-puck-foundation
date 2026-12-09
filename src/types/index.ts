@@ -2,6 +2,7 @@ export type Role = "global-admin" | "super-admin" | "team-staff" | "player" | "c
 export type Status = "inactive" | "active" | "suspended" | "pending";
 export type ConversationType = "group" | "dm";
 export type MessageType = "text";
+export type NotificationType = "message" | "invitation" | "event" | "rsvp" | "team-update" | "system";
 export type UserChannels = {
   adminChannel: ConversationWithId | null;
   teamChannel: ConversationWithId | null;
@@ -16,6 +17,7 @@ export type Channel = {
   updatedAt: number;
   unread: number;
 };
+export type UserReadStamp = Date;
 
 
 
@@ -31,6 +33,7 @@ export interface User {
   usaHockeyNumber: number;
   allowLocation: boolean;
   linkedPlayerId?: string; //for contacts
+  notifications: string[];
 }
 
 export type ShortUserInfo = {
@@ -79,7 +82,15 @@ export interface Conversation {
   type: ConversationType;
   participantIds: string[];
   channelKind?: "admins" | "team";
+  lastMessageAt: Date | null;
+  lastMessageSenderId: string | null;
+  lastMessageText: string | null;
+  createdAt: Date;
   lastMessage?: { id: string; text: string; senderId: string; timeSent: Date; deletedAt?: Date };
+}
+
+export interface ConversationState {
+  lastReadAt: UserReadStamp;
 }
 
 export interface Message {
@@ -87,7 +98,6 @@ export interface Message {
   type: MessageType;
   text: string;
   senderId: string;
-  recipientId?: string;
   timeSent: Date;
   editedAt?: Date;
   deletedAt?: Date; 
@@ -107,6 +117,20 @@ export interface Invitation {
   status: Status;
   teamId: string;
   teamName: string;
+}
+
+export interface Notification {
+  userId: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  relatedId?: string;
+  teamId?: string;
+  unreadCount?: number;
+  read: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+  readAt: Date | null;
 }
 
 // FRONTEND MODELS WITH FIRESTORE IDs
@@ -140,5 +164,9 @@ export interface RSVPWithId {
 }
 
 export interface InvitationWithId extends Invitation {
+  id: string;
+}
+
+export interface NotificationWithId extends Notification {
   id: string;
 }
