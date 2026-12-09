@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Animated, Platform, Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import type { HomeTab } from '@/hooks/useHomeTabTransition';
 
@@ -26,13 +26,15 @@ export function HomeViewTabs({ tab, indicator, onSelect }: { tab: HomeTab; indic
 
   return <View className="rounded-lg bg-surface-field p-[5px]">
     <View accessibilityRole={Platform.OS === 'ios' ? undefined : 'tablist'} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} className="flex-row">
+    {/* Animated.View drops className on web, so it is positioned with style and the themed fill is a plain View. */}
     <Animated.View
       accessible={false}
       importantForAccessibility="no-hide-descendants"
       pointerEvents="none"
-      className="absolute bottom-0 left-0 top-0 w-1/2 rounded bg-brand"
-      style={{ opacity: width > 0 ? 1 : 0, transform: [{ translateX: indicator.interpolate({ inputRange: [0, 1], outputRange: [0, width / 2] }) }] }}
-    />
+      style={[styles.indicator, { opacity: width > 0 ? 1 : 0, transform: [{ translateX: indicator.interpolate({ inputRange: [0, 1], outputRange: [0, width / 2] }) }] }]}
+    >
+      <View className="flex-1 rounded bg-brand" />
+    </Animated.View>
     {(['for-you', 'discover'] as const).map((value, index) => {
       const selected = tab === value;
       return <Pressable
@@ -54,3 +56,7 @@ export function HomeViewTabs({ tab, indicator, onSelect }: { tab: HomeTab; indic
     </View>
   </View>;
 }
+
+const styles = StyleSheet.create({
+  indicator: { position: 'absolute', top: 0, bottom: 0, left: 0, width: '50%' },
+});
