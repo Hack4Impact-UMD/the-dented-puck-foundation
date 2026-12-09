@@ -1,4 +1,4 @@
-import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -12,14 +12,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import NewMessageIcon from "@/assets/icons/new_message.svg";
 
-import { router } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
+import { router, useFocusEffect } from "expo-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import TeamDropdown, { type TeamOption } from "@/components/chats/TeamDropdown";
 import MessageRow, {
   type MessageRowConversation,
 } from "@/components/chats/MessageRow";
 import { formatChatTime } from "@/utils/formatChatTime";
+import { openChannel, openDirectMessage } from "@/utils/chatNavigation";
 import type { Channel, Role } from "@/types";
 import { getProfile } from "@/services/profileService";
 import { auth } from "@/firebase";
@@ -63,7 +64,7 @@ function UnreadMessagesIcon({ count }: { count: number }) {
 }
 
 // channel card for "Admins" and "Team"
-function ChannelCard({ channel }: { channel: Channel }) {
+function ChannelCard({ channel, onPress }: { channel: Channel; onPress: () => void }) {
   const time = channel.hasMessage
     ? formatChatTime(channel.updatedAt)
     : null;
@@ -78,9 +79,7 @@ function ChannelCard({ channel }: { channel: Channel }) {
           : "") +
         (channel.unread > 0 ? `. ${channel.unread} unread` : "")
       }
-      onPress={() => {
-        router.push(`/tabs/chats/${channel.conversationId}`);
-      }}
+      onPress={onPress}
       className="w-full flex-row items-start gap-3.5 rounded-lg bg-[#2E2E2E] p-4 active:opacity-80"
     >
       {/* channel icon */}
@@ -150,14 +149,12 @@ function SectionTab({
           : label
       }
       onPress={onPress}
-      className={`min-h-[52px] flex-1 flex-row items-center justify-center gap-2 border-b-4 ${
-        active ? "border-brand" : "border-transparent"
-      }`}
+      className={`min-h-[52px] flex-1 flex-row items-center justify-center gap-2 border-b-4 ${active ? "border-brand" : "border-transparent"
+        }`}
     >
       <Text
-        className={`text-[18px] leading-[26px] ${
-          active ? "font-sans-bold text-white" : "font-sans text-ink-muted-dark"
-        }`}
+        className={`text-[18px] leading-[26px] ${active ? "font-sans-bold text-white" : "font-sans text-ink-muted-dark"
+          }`}
       >
         {label}
       </Text>
@@ -282,43 +279,52 @@ export default function ChatsScreen() {
     isLoading: isConvLoading,
     isError: isConvError,
     error: conversationsError, } = useQuery<MessageRowConversation[]>({
-    queryKey: ["chatConversations", profile?.userId, team?.teamId],
-    enabled: profile !== null && team !== undefined,
-    queryFn: async () => {
-      if (!profile || !team) {
-        throw new Error("User profile and selected team are required.");
-      }
+      queryKey: ["chatConversations", profile?.userId, team?.teamId],
+      enabled: profile !== null && team !== undefined,
+      queryFn: async () => {
+        if (!profile || !team) {
+          throw new Error("User profile and selected team are required.");
+        }
 
-      const conversationList = await fetchConversationsForUserAndTeam(
-        profile.userId,
-        team.teamId,
-        "dm",
-      );
-      return convertConvListToMessageRowConvList(conversationList);
-    },
-  });
+        const conversationList = await fetchConversationsForUserAndTeam(
+          profile.userId,
+          team.teamId,
+          "dm",
+        );
+        return convertConvListToMessageRowConvList(conversationList);
+      },
+    });
+
+  const queryClient = useQueryClient();
+  useFocusEffect(
+    useCallback(() => {
+      for (const key of ["chatTeams", "chatChannels", "chatConversations"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    }, [queryClient]),
+  );
 
   const { data: channels = [],
     isLoading: isChannelsLoading,
     isFetching: isChannelsFetching,
     isError: isChannelsError,
     error: channelsError, } = useQuery<Channel[]>({
-    queryKey: ["chatChannels", profile?.userId, team?.teamId],
-    enabled: profile !== null && team !== undefined,
-    queryFn: async () => {
-      if (!profile || !team) {
-        throw new Error("User profile and selected team are required.");
-      }
+      queryKey: ["chatChannels", profile?.userId, team?.teamId],
+      enabled: profile !== null && team !== undefined,
+      queryFn: async () => {
+        if (!profile || !team) {
+          throw new Error("User profile and selected team are required.");
+        }
 
-      const userChannels = await fetchOrCreateTeamChannelsForUser(
-        profile.userId,
-        team.teamId,
-      );
-      return (await convertUserChannelsToChannels(userChannels)).sort(
-        byMostRecent,
-      );
-    },
-  });
+        const userChannels = await fetchOrCreateTeamChannelsForUser(
+          profile.userId,
+          team.teamId,
+        );
+        return (await convertUserChannelsToChannels(userChannels)).sort(
+          byMostRecent,
+        );
+      },
+    });
 
   useEffect(() => {
     if (isTeamsError && teamsError) {
@@ -349,7 +355,9 @@ export default function ChatsScreen() {
     isTeamsLoading ||
     isConvLoading ||
     isChannelsLoading ||
-    isChannelsFetching;
+    // Refetches (e.g. reopening Chats) update the list in place; only block the screen
+    // while there are no channels to show yet.
+    (isChannelsFetching && channels.length === 0);
 
   const emptyState = (message: string) =>
     LOADING ? (
@@ -464,7 +472,20 @@ export default function ChatsScreen() {
         <FlatList
           data={LOADING ? [] : channels}
           keyExtractor={(c) => c.id}
-          renderItem={({ item }) => <ChannelCard channel={item} />}
+          renderItem={({ item }) => (
+            <ChannelCard
+              channel={item}
+              onPress={() =>
+                openChannel({
+                  conversationId: item.conversationId,
+                  name: item.name.toLowerCase(),
+                  teamId: team?.teamId,
+                  teamName: team?.name,
+                  memberCount: team ? String(team.memberCount) : undefined,
+                })
+              }
+            />
+          )}
           contentContainerClassName="gap-3 p-5"
           ListEmptyComponent={emptyState("No channels yet")}
         />
@@ -472,7 +493,28 @@ export default function ChatsScreen() {
         <FlatList
           data={LOADING ? [] : conversations}
           keyExtractor={(c) => c.id}
-          renderItem={({ item }) => <MessageRow conversation={item} />}
+          renderItem={({ item }) => {
+            // Only the other people: the row and the chat header leave out the current user.
+            const others = item.participants.filter(
+              (_, index) => item.participantIds[index] !== profile?.userId,
+            );
+            const conversation = {
+              ...item,
+              participants: others,
+            };
+            return (
+              <MessageRow
+                conversation={conversation}
+                onPress={() =>
+                  openDirectMessage({
+                    conversationId: item.id,
+                    name: conversation.participants.join(", "),
+                    tone: item.isStaff ? "brand" : "light",
+                  })
+                }
+              />
+            );
+          }}
           contentContainerClassName="px-5 pb-5"
           ListEmptyComponent={emptyState("No messages yet")}
           ListHeaderComponent={

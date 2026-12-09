@@ -1,6 +1,8 @@
 import { auth } from "@/firebase";
 import { getProfile } from "@/services/profileService";
 import { createConversation } from "@/services/conversationService";
+import { roleLabel } from "@/utils/chatFormat";
+import { openDirectMessage } from "@/utils/chatNavigation";
 import {
   createShortUserInfoSearch,
   getShortUserInfo,
@@ -11,7 +13,7 @@ import {
 } from "@/services/teamService";
 import type { Role, ShortUserInfo } from "@/types";
 import Ionicons from "@react-native-vector-icons/ionicons";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -163,6 +165,7 @@ export default function NewMessageScreen() {
   // navigate to this page with a custom router field: teamId
   const params = useLocalSearchParams();
   const teamId: string = typeof params.teamId === "string" ? params.teamId : "";
+  const queryClient = useQueryClient();
 
   const [profile, setProfile] = useState<{ userId: string; role: Role } | null>(
     null,
@@ -299,7 +302,14 @@ export default function NewMessageScreen() {
         participantIds,
         "dm",
       );
-      router.push(`/tabs/chats/${conversation.id}`);
+      
+      void queryClient.invalidateQueries({ queryKey: ["chatConversations"] });
+      openDirectMessage({
+        conversationId: conversation.id,
+        name: selected.map((member) => member.name).join(", "),
+        subtitle: selected.length === 1 ? roleLabel(selected[0].role) : undefined,
+        tone: selected.length === 1 && isUserStaff(selected[0]) ? "brand" : "light",
+      });
     } catch (error) {
       Alert.alert(
         "Unable to start conversation",

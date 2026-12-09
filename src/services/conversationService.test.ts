@@ -4,7 +4,10 @@ import {
   getTeamsUserIds,
   isUserStaff,
 } from "@/services/teamService";
-import { fetchOrCreateTeamChannelsForUser } from "./conversationService";
+import {
+  convertConvListToMessageRowConvList,
+  fetchOrCreateTeamChannelsForUser,
+} from "./conversationService";
 
 jest.mock("@/firebase", () => ({ db: {} }));
 jest.mock("firebase/firestore", () => ({
@@ -86,6 +89,7 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
       }
       return { id: args[2] };
     });
+
     (getDocs as jest.Mock).mockImplementation(async () => ({
       docs: conversationDocuments,
       size: conversationDocuments.length,
@@ -158,5 +162,30 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
     expect(channels.teamChannel?.id).toBe("existing-team");
     expect(channels.adminChannel?.participantIds).toEqual([staffId, playerId]);
     expect(isUserStaff).toHaveBeenCalled();
+  });
+});
+
+describe("convertConvListToMessageRowConvList", () => {
+  it("preserves participant IDs alongside names that may be duplicated", async () => {
+    (getShortUserInfo as jest.Mock).mockImplementation(
+      async (userId: string) => ({
+        userId,
+        name: "Alex Smith",
+        role: "player",
+      }),
+    );
+    (getDocs as jest.Mock).mockResolvedValue({ docs: [] });
+
+    const rows = await convertConvListToMessageRowConvList([
+      {
+        id: "dm-1",
+        teamId,
+        type: "dm",
+        participantIds: [staffId, playerId],
+      },
+    ]);
+
+    expect(rows[0].participantIds).toEqual([staffId, playerId]);
+    expect(rows[0].participants).toEqual(["Alex Smith", "Alex Smith"]);
   });
 });
