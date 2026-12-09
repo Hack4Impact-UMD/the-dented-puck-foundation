@@ -1,11 +1,11 @@
 import { memo } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { router } from 'expo-router';
 
 import { formatChatTime } from '@/utils/formatChatTime';
 
 export type MessageRowConversation = {
   id: string;
+  participantIds: string[];
   participants: string[];
   isStaff: boolean;
   hasMessage: boolean;
@@ -16,13 +16,22 @@ export type MessageRowConversation = {
 };
 
 // for the chat's avatar logo
-function initials(name: string) {
+function initials(name: string | undefined) {
+  if (!name) return '';
   const words = name.replace(/\./g, '').trim().split(/\s+/);
+  if (!words[0]) return '';
   return (words[0][0] + (words[1]?.[0] ?? '')).toUpperCase();
 }
 
 // display the rows of messages under "Messages" section tab
-function MessageRow({ conversation }: { conversation: MessageRowConversation }) {
+function MessageRow({
+  conversation,
+  onPress,
+}: {
+  conversation: MessageRowConversation;
+  /** Opens the conversation. */
+  onPress?: () => void;
+}) {
   const {
     participants,
     isStaff,
@@ -43,9 +52,7 @@ function MessageRow({ conversation }: { conversation: MessageRowConversation }) 
         `${title}${time ? `, ${time}. ${lastSender}: ${lastMessage}` : ''}` +
         (hasUnread ? `. ${unread} unread` : '')
       }
-      onPress={() => {
-        router.push(`/tabs/chats/${conversation.id}`);
-      }}
+      onPress={onPress}
       className="flex-row items-center gap-3.5 border-b border-[#2B2B2B] py-3.5 active:opacity-80"
     >
       {/* chat's avatar logo */}

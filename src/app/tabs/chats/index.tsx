@@ -1,5 +1,6 @@
 import {
   type ComponentRef,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -7,7 +8,6 @@ import {
 } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Pressable,
   ScrollView,
@@ -21,6 +21,7 @@ import NewMessageIcon from "@/assets/icons/new_message.svg";
 
 import {
   router,
+  useFocusEffect,
   useLocalSearchParams,
   useRootNavigationState,
 } from "expo-router";
@@ -32,9 +33,11 @@ import MessageRow, {
   type MessageRowConversation,
 } from "@/components/chats/MessageRow";
 import { formatChatTime } from "@/utils/formatChatTime";
+import { openChannel, openDirectMessage } from "@/utils/chatNavigation";
 import type { Channel, Role, ShortUserInfo } from "@/types";
 import { getProfile } from "@/services/profileService";
 import { auth, db } from "@/firebase";
+import { withTimeout } from "@/utils/withTimeout";
 import {
   getShortUserInfo,
   fetchTeamOptions,
@@ -58,6 +61,13 @@ import {
 const LOADING = false;
 const EMPTY_CHANNELS: Channel[] = [];
 const EMPTY_CONVERSATIONS: MessageRowConversation[] = [];
+
+// Retry a failed profile load once before showing the error.
+const CHAT_QUERY_RETRIES = 1;
+
+// A Firestore read that hasn't answered by now is treated as hung, so the
+// screen shows an error (and retries) instead of "Loading..." forever.
+const PROFILE_LOAD_TIMEOUT_MS = 15_000;
 
 // newest conversation first
 const byMostRecent = (a: { updatedAt: number }, b: { updatedAt: number }) =>
@@ -112,6 +122,7 @@ function sameMessageRow(
   next: MessageRowConversation,
 ) {
   return (
+    previous.participantIds === next.participantIds &&
     previous.participants === next.participants &&
     previous.isStaff === next.isStaff &&
     previous.hasMessage === next.hasMessage &&
@@ -136,7 +147,13 @@ function UnreadMessagesIcon({ count }: { count: number }) {
 }
 
 // channel card for "Admins" and "Team"
-function ChannelCard({ channel }: { channel: Channel }) {
+function ChannelCard({
+  channel,
+  onPress,
+}: {
+  channel: Channel;
+  onPress: () => void;
+}) {
   const time = channel.hasMessage
     ? formatChatTime(channel.updatedAt)
     : null;
@@ -151,9 +168,7 @@ function ChannelCard({ channel }: { channel: Channel }) {
           : "") +
         (channel.unread > 0 ? `. ${channel.unread} unread` : "")
       }
-      onPress={() => {
-        router.push(`/tabs/chats/${channel.conversationId}`);
-      }}
+      onPress={onPress}
       className="w-full flex-row items-start gap-3.5 rounded-lg bg-[#2E2E2E] p-4 active:opacity-80"
     >
       {/* channel icon */}
@@ -309,15 +324,44 @@ export default function ChatsScreen() {
   const headerRef = useRef<ComponentRef<typeof View>>(null);
   const [headerBottom, setHeaderBottom] = useState(0);
 
-  const [profile, setProfile] = useState<{ userId: string; role: Role } | null>(
-    null,
-  );
-  const [isProfileLoading, setIsProfileLoading] = useState(true);
   const [liveErrorState, setLiveErrorState] = useState<{
     contextKey: string;
     source: "conversations" | "latest-write-barrier" | `latest:${string}`;
     error: Error;
   } | null>(null);
+
+  const uid = auth.currentUser?.uid;
+
+  useEffect(() => {
+    if (!uid) {
+      router.replace("/auth/login");
+    }
+  }, [uid]);
+
+  const {
+    data: profile = null,
+    isLoading: isProfileLoading,
+    isError: isProfileError,
+    error: profileError,
+  } = useQuery<{ userId: string; role: Role }>({
+    queryKey: ["chatProfile", uid],
+    enabled: uid !== undefined,
+    retry: CHAT_QUERY_RETRIES,
+    queryFn: async () => {
+      if (!uid) {
+        throw new Error("You need to sign in to see chats.");
+      }
+      const userProfile = await withTimeout(
+        getProfile(uid),
+        PROFILE_LOAD_TIMEOUT_MS,
+        "Couldn't reach the server. Check your connection and try again.",
+      );
+      if (!userProfile.role) {
+        throw new Error("Your Firestore profile is missing a role.");
+      }
+      return { userId: uid, role: userProfile.role };
+    },
+  });
 
   const {
     data: teamOptions = [],
@@ -364,6 +408,20 @@ export default function ChatsScreen() {
     },
   });
   const conversations = conversationsData ?? EMPTY_CONVERSATIONS;
+
+  useFocusEffect(
+    useCallback(() => {
+      for (const key of [
+        "chatTeams",
+        "chatChannels",
+        "chatConversations",
+        "chatUnreadCounts",
+        "chatOtherTeamUnreadCounts",
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    }, [queryClient]),
+  );
 
   const {
     data: channelsData,
@@ -590,15 +648,21 @@ export default function ChatsScreen() {
           const rows = await Promise.all(
             conversationList.map(async (conversation) => {
               const previous = previousRows.get(conversation.id);
-              const participants =
-                previous?.participants ??
-                (
+              let participantIds = previous?.participantIds;
+              let participants = previous?.participants;
+              if (!participantIds || !participants) {
+                const participantProfiles = (
                   await Promise.all(
                     conversation.participantIds.map(getCachedUserProfile),
                   )
-                )
-                  .sort((a, b) => a.name.localeCompare(b.name))
-                  .map((participant) => participant.name);
+                ).sort((a, b) => a.name.localeCompare(b.name));
+                participantIds = participantProfiles.map(
+                  (participant) => participant.userId,
+                );
+                participants = participantProfiles.map(
+                  (participant) => participant.name,
+                );
+              }
               const sender = conversation.lastMessageSenderId
                 ? await getCachedUserProfile(
                     conversation.lastMessageSenderId,
@@ -607,6 +671,7 @@ export default function ChatsScreen() {
 
               const row = {
                 id: conversation.id,
+                participantIds,
                 participants,
                 isStaff: sender ? isUserStaff(sender) : false,
                 hasMessage:
@@ -853,6 +918,12 @@ export default function ChatsScreen() {
 
   // Surface background query failures in the console for easier diagnosis.
   useEffect(() => {
+    if (isProfileError && profileError) {
+      console.error("Chat profile query failed:", profileError);
+    }
+  }, [isProfileError, profileError]);
+
+  useEffect(() => {
     if (isTeamsError && teamsError) {
       console.error("Chat teams query failed:", teamsError);
     }
@@ -884,36 +955,6 @@ export default function ChatsScreen() {
       );
     }
   }, [isOtherTeamUnreadError, otherTeamUnreadError]);
-
-  // Resolve the signed-in user before the chat queries become active.
-  useEffect(() => {
-    const loadUserProfile = async () => {
-      const uid = auth.currentUser?.uid;
-      if (!uid) {
-        router.replace("/auth/login");
-        setIsProfileLoading(false);
-        return;
-      }
-      console.log("Chats current user UID:", uid);
-      try {
-        const userProfile = await getProfile(uid);
-        if (!userProfile.role) {
-          throw new Error("Your Firestore profile is missing a role.");
-        }
-        setProfile({ userId: uid, role: userProfile.role });
-      } catch (error) {
-        console.error("Failed to load user profile:", error);
-        Alert.alert(
-          "Unable to load profile",
-          error instanceof Error ? error.message : "Please try again.",
-        );
-      } finally {
-        setIsProfileLoading(false);
-      }
-    };
-
-    void loadUserProfile();
-  }, []);
 
   const isPageLoading =
     isProfileLoading ||
@@ -1029,6 +1070,8 @@ export default function ChatsScreen() {
             Loading...
           </Text>
         </View>
+      ) : isProfileError ? (
+        <FetchErrorState title="Unable to load your profile" error={profileError} />
       ) : isTeamsError ? (
         <FetchErrorState title="Unable to load teams" error={teamsError} />
       ) : isOtherTeamUnreadError ? (
@@ -1059,7 +1102,20 @@ export default function ChatsScreen() {
         <FlatList
           data={LOADING ? [] : displayedChannels}
           keyExtractor={(c) => c.id}
-          renderItem={({ item }) => <ChannelCard channel={item} />}
+          renderItem={({ item }) => (
+            <ChannelCard
+              channel={item}
+              onPress={() =>
+                openChannel({
+                  conversationId: item.conversationId,
+                  name: item.name.toLowerCase(),
+                  teamId: team?.teamId,
+                  teamName: team?.name,
+                  memberCount: team ? String(team.memberCount) : undefined,
+                })
+              }
+            />
+          )}
           contentContainerClassName="gap-3 p-5"
           ListEmptyComponent={emptyState("No channels yet")}
         />
@@ -1067,7 +1123,28 @@ export default function ChatsScreen() {
         <FlatList
           data={LOADING ? [] : displayedConversations}
           keyExtractor={(c) => c.id}
-          renderItem={({ item }) => <MessageRow conversation={item} />}
+          renderItem={({ item }) => {
+            // Only the other people: the row and the chat header leave out the current user.
+            const others = item.participants.filter(
+              (_, index) => item.participantIds[index] !== profile?.userId,
+            );
+            const conversation = {
+              ...item,
+              participants: others,
+            };
+            return (
+              <MessageRow
+                conversation={conversation}
+                onPress={() =>
+                  openDirectMessage({
+                    conversationId: item.id,
+                    name: conversation.participants.join(", "),
+                    tone: item.isStaff ? "brand" : "light",
+                  })
+                }
+              />
+            );
+          }}
           contentContainerClassName="px-5 pb-5"
           ListEmptyComponent={emptyState("No messages yet")}
           ListHeaderComponent={

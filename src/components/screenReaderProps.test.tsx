@@ -78,6 +78,7 @@ import { ConversationHeader } from '@/components/chat/ConversationHeader';
 import { ConversationRow } from '@/components/chat/ConversationRow';
 import { DateDivider } from '@/components/chat/DateDivider';
 import { MessageBubble } from '@/components/chat/MessageBubble';
+import { MessageList } from '@/components/chat/MessageList';
 import { TeamSwitcherMenu } from '@/components/chat/TeamSwitcherMenu';
 import { EventCard } from '@/components/events/EventCard';
 import { RsvpReplies } from '@/components/events/RsvpReplies';
@@ -176,6 +177,11 @@ const cases: Case[] = [
   stopCase('MessageBubble', (p) => <MessageBubble text="See you Thursday!" time="6:17 PM" direction="outgoing" {...p} />),
   stopCase('ChannelMessage', (p) => <ChannelMessage sender="Coach Riley" role="Coach" text="Full gear." time="8:10 PM" {...p} />),
   stopCase('ChannelIdentity', (p) => <ChannelIdentity name="team" detail="Team Name · 18 members" {...p} />),
+  stopCase('MessageBubble (edited, actions)', (p) => (
+    <MessageBubble text="See you Thursday!" time="6:17 PM" direction="outgoing" edited onLongPress={noop} actions={[{ key: 'edit', label: 'Edit message', onPress: noop }]} {...p} />
+  )),
+  stopCase('MessageBubble (deleted)', (p) => <MessageBubble text="" time="6:17 PM" direction="incoming" sender="Jordan P." deleted {...p} />),
+  stopCase('ChannelMessage (own)', (p) => <ChannelMessage sender="Nitara" isOwn text="Practice photos" time="8:10 PM" {...p} />),
 
   // Single controls
   controlCase('AuthButton', (p) => <AuthButton label="Create account" onPress={noop} {...p} />),
@@ -649,22 +655,58 @@ const cases: Case[] = [
   },
   {
     name: 'MessageComposer',
-    render: (p) => <MessageComposer value="" onChangeText={noop} onSend={noop} onAttach={noop} placeholder="Message Jordan P." {...p} />,
+    render: (p) => <MessageComposer value="Hi" onChangeText={noop} onSend={noop} placeholder="Message Jordan P." {...p} />,
     custom: {
       element: (
         <MessageComposer
-          value=""
+          value="Hi"
           onChangeText={noop}
           onSend={noop}
-          onAttach={noop}
           placeholder="Message Jordan P."
-          screenReaderParts={{ attach: { label: 'attach label', hint: 'attach hint', pressAnnouncement: 'Attaching' }, input: { label: 'input label' } }}
+          screenReaderParts={{ input: { label: 'input label', hint: 'input hint' }, send: { label: 'send label', pressAnnouncement: 'Sent' } }}
         />
       ),
-      labels: ['attach label', 'input label'],
-      hints: ['attach hint'],
-      presses: [{ label: 'attach label', announcement: 'Attaching' }],
+      labels: ['input label', 'send label'],
+      hints: ['input hint'],
+      presses: [{ label: 'send label', announcement: 'Sent' }],
     },
+  },
+  {
+    name: 'MessageComposer (editing)',
+    render: (p) => (
+      <MessageComposer value="Practice Friday" onChangeText={noop} onSend={noop} placeholder="Message #team" editing={{ onCancel: noop }} {...p} />
+    ),
+    custom: {
+      element: (
+        <MessageComposer
+          value="Practice Friday"
+          onChangeText={noop}
+          onSend={noop}
+          placeholder="Message #team"
+          editing={{ onCancel: noop }}
+          screenReaderParts={{
+            send: { label: 'send label', hint: 'send hint', pressAnnouncement: 'Saved' },
+            cancelEdit: { label: 'cancel label', pressAnnouncement: 'Edit cancelled' },
+          }}
+        />
+      ),
+      labels: ['send label', 'cancel label', 'Edit message'],
+      hints: ['send hint'],
+      presses: [
+        { label: 'send label', announcement: 'Saved' },
+        { label: 'cancel label', announcement: 'Edit cancelled' },
+      ],
+    },
+  },
+  {
+    name: 'MessageList',
+    render: (p) => (
+      <MessageList
+        messages={[{ id: 'm1', timeSent: new Date() }]}
+        renderMessage={(m) => <Text key={m.id}>Practice Thursday</Text>}
+        {...p}
+      />
+    ),
   },
   {
     name: 'RsvpReplies',
@@ -905,6 +947,7 @@ describe('ActionSheet', () => {
         actions={[{ key: 'take', label: 'Take photo', onPress: noop, screenReader: { label: 'take label', hint: 'take hint', pressAnnouncement: 'Camera open' } }]}
       />,
     );
+    expect(screen.getByText('Take photo')).toBeTruthy();
     expect(screen.getByHintText('take hint')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('take label'));
     expect(announce).toHaveBeenLastCalledWith('Camera open');

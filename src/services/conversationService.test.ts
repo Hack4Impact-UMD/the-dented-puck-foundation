@@ -20,6 +20,7 @@ import {
 import {
   addUserToGroupConversation,
   addUserToTeamGroupChats,
+  convertConvListToMessageRowConvList,
   createConversation,
   DuplicateConversationError,
   fetchOrCreateTeamChannelsForUser,
@@ -355,6 +356,7 @@ describe("fetchOrCreateTeamChannelsForUser", () => {
         path: args.slice(1).map(String).join("/"),
       };
     });
+
     (getDocs as jest.Mock).mockImplementation(async () => ({
       docs: conversationDocuments,
       size: conversationDocuments.length,
@@ -818,5 +820,34 @@ describe("getUnreadMessageCountForTeam", () => {
       { conversationId: "group-1", type: "group", unread: 2 },
       { conversationId: "dm-1", type: "dm", unread: 1 },
     ]);
+  });
+});
+
+describe("convertConvListToMessageRowConvList", () => {
+  it("preserves participant IDs alongside names that may be duplicated", async () => {
+    (getShortUserInfo as jest.Mock).mockImplementation(
+      async (userId: string) => ({
+        userId,
+        name: "Alex Smith",
+        role: "player",
+      }),
+    );
+    (getDocs as jest.Mock).mockResolvedValue({ docs: [] });
+
+    const rows = await convertConvListToMessageRowConvList([
+      {
+        id: "dm-1",
+        teamId,
+        type: "dm",
+        participantIds: [staffId, playerId],
+        lastMessageAt: null,
+        lastMessageSenderId: null,
+        lastMessageText: null,
+        createdAt: new Date(0),
+      },
+    ]);
+
+    expect(rows[0].participantIds).toEqual([staffId, playerId]);
+    expect(rows[0].participants).toEqual(["Alex Smith", "Alex Smith"]);
   });
 });

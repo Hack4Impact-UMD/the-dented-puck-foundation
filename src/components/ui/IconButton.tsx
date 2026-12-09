@@ -21,7 +21,6 @@ type Props = ScreenReaderControlProps & {
   color?: string;
   /**
    * `plain`: just the icon in a 48 px target (header actions).
-   * `outlined`: 52 px box with a grey border (the chat composer's attach button).
    */
   variant?: 'plain' | 'outlined';
   /** Drawn on top of the icon's top-right corner, for example an unread dot. */
