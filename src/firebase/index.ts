@@ -7,7 +7,7 @@ import {
   getReactNativePersistence,
   type Auth,
 } from 'firebase/auth';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
 import { getStorage, type FirebaseStorage } from 'firebase/storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
@@ -42,5 +42,23 @@ export const auth: Auth = (() => {
   }
 })();
 
-export const db: Firestore = getFirestore(app);
+// On web, Safari can drop Firestore's default streaming connection and leave
+// reads queued forever (no network request until a page reload). Long-polling
+// is reliable there; native keeps the default transport.
+export const db: Firestore = (() => {
+  if (Platform.OS !== 'web') {
+    return getFirestore(app);
+  }
+
+  try {
+    return initializeFirestore(app, { experimentalForceLongPolling: true });
+  } catch (error) {
+    // Fast refresh re-runs this module after Firestore is already initialized.
+    if (error instanceof FirebaseError && error.code === 'failed-precondition') {
+      return getFirestore(app);
+    }
+
+    throw error;
+  }
+})();
 export const storage: FirebaseStorage = getStorage(app);
