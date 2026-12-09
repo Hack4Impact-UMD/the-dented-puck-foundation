@@ -134,6 +134,39 @@ describe('createEvent', () => {
     });
   });
 
+  it('saves explicit startTime, endTime, and location when provided', async () => {
+    (getDocs as jest.Mock).mockResolvedValue({
+      docs: [{ id: 'team_201', data: () => ({ name: 'Harbor Hawks', teamId: 201, regionId: 1 }) }],
+    });
+    (addDoc as jest.Mock).mockResolvedValue({ id: 'event_timed' });
+    const date = new Date(2026, 10, 21);
+    const startTime = new Date(2026, 10, 21, 10, 0);
+    const endTime = new Date(2026, 10, 21, 12, 0);
+
+    await expect(
+      createEvent({
+        title: 'Morning skate',
+        notes: '',
+        date,
+        startTime,
+        endTime,
+        location: 'College Park Ice Arena, College Park, MD',
+        teamId: 201,
+      }),
+    ).resolves.toBe('event_timed');
+    expect((addDoc as jest.Mock).mock.calls[0][1]).toEqual({
+      title: 'Morning skate',
+      notes: '',
+      teamIds: [201],
+      regionId: 1,
+      isTeamSpecific: true,
+      startTime,
+      endTime,
+      location: 'College Park Ice Arena, College Park, MD',
+      createdAt: 'server-time',
+    });
+  });
+
   it('does not save when the team does not exist', async () => {
     (getDocs as jest.Mock).mockResolvedValue({ docs: [] });
     await expect(

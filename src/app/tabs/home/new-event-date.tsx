@@ -37,9 +37,12 @@ function getWeeks(month: Date) {
 }
 
 export default function NewEventDateScreen() {
-  const { teamId, date } = useLocalSearchParams<{
+  const { teamId, date, startTime, endTime, location } = useLocalSearchParams<{
     teamId: string;
     date?: string;
+    startTime?: string;
+    endTime?: string;
+    location?: string;
   }>();
   const today = startOfToday();
   const [selected, setSelected] = useState(() => {
@@ -155,7 +158,7 @@ export default function NewEventDateScreen() {
         onPress={() =>
           router.dismissTo({
             pathname: "/tabs/home/new-event",
-            params: { teamId, date: toDateParam(selected) },
+            params: { teamId, date: toDateParam(selected), startTime, endTime, location },
           })
         }
       />

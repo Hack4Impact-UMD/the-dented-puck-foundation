@@ -103,14 +103,29 @@ export function createFirebaseHomeSource(): HomeDataSource {
         const team = readTeam(snapshot.id, snapshot.data());
         return team ? [team] : [];
       });
-      const joined = memberships.docs.filter((snapshot) => snapshot.data().status === 'active')
-        .map((snapshot) => resolveTeam(snapshot.data().teamId, teams)?.id).filter((id): id is string => !!id);
+      const role = typeof data.role === 'string' ? data.role : null;
+      const joinedTeams = memberships.docs
+        .filter((snapshot) => snapshot.data().status === 'active')
+        .map((snapshot) => resolveTeam(snapshot.data().teamId, teams))
+        .filter((team): team is LiveTeam => !!team);
+      const joined = joinedTeams.map((team) => team.id);
+      const primaryNumericTeamId =
+        joinedTeams[0]?.numericId ??
+        (['global-admin', 'super-admin'].includes(role ?? '') ? teams[0]?.numericId : undefined);
       if (data.followedTeamIds !== undefined && (!Array.isArray(data.followedTeamIds) || data.followedTeamIds.some((id: unknown) => typeof id !== 'string'))) {
         throw new Error('Your saved followed teams have an invalid format.');
       }
       const followed = ((data.followedTeamIds ?? []) as string[]).filter((id) => teams.some((team) => team.id === id));
       if (sequence === loadSequence) catalog = { uid, teams };
-      return { uid, name, region, teamIds: [...new Set(joined)].sort(), followedTeamIds: [...new Set(followed)].sort() };
+      return {
+        uid,
+        name,
+        role,
+        region,
+        teamIds: [...new Set(joined)].sort(),
+        ...(primaryNumericTeamId !== undefined ? { primaryNumericTeamId } : {}),
+        followedTeamIds: [...new Set(followed)].sort(),
+      };
     },
     async events(viewer, section, since, size, cursor) {
       const teams = teamsFor(viewer);

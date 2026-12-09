@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { router } from 'expo-router';
+import AppButton from '@/components/team/AppButton';
 import { EventCard } from '@/components/home/EventCard';
 import { HomeMessage } from '@/components/home/HomeMessage';
 import { HomeSeeAll } from '@/components/home/HomeSeeAll';
@@ -34,6 +35,11 @@ export function HomeSection({ section, result }: { section: Section; result: Hom
       setScan((previous) => previous === pendingScan ? { ...pendingScan, pending: false, error: 'Please try again.' } : previous);
     }
   };
+  const canCreateEvent =
+    section === 'schedule' &&
+    destinations.newEvent !== undefined &&
+    ['team-staff', 'super-admin', 'global-admin'].includes(state.viewer?.role ?? '') &&
+    state.viewer?.primaryNumericTeamId !== undefined;
   return (
     <HomeTransition className="gap-6">
       <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1">
@@ -43,6 +49,17 @@ export function HomeSection({ section, result }: { section: Section; result: Hom
             href={destinations.eventList?.(section)} />
         )}
       </View>
+      {canCreateEvent && (
+        <AppButton
+          title="New event"
+          icon="add"
+          variant="outline"
+          onPress={() => router.push(destinations.newEvent!(String(state.viewer!.primaryNumericTeamId!)))}
+          accessibilityLabel="New event"
+          accessibilityHint="Opens the form to create a new team event"
+          className="w-full"
+        />
+      )}
       {result.loading ? <HomeTransition key="loading" presence><HomeMessage announce={false} loading title={`Loading ${HOME_TITLES[section].toLowerCase()}`} /></HomeTransition>
         : result.error ? <HomeTransition key="error" presence><HomeMessage title="Unable to load events" message={result.error} action="Try again" onAction={refresh} /></HomeTransition>
         : !page?.items.length && !canContinue ? <HomeTransition key="empty" presence><HomeMessage announce={false}

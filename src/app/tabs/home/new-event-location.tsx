@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import * as Location from "expo-location";
 import SearchIcon from "@/assets/icons/search.svg";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { addRecentLocation, getRecentLocations } from "@/utils/recentLocations";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { splitLocation } from "@/components/events/eventFormat";
@@ -86,6 +86,12 @@ function LocationRow({
 }
 
 export default function NewEventLocation() {
+  const { teamId, date, startTime, endTime } = useLocalSearchParams<{
+    teamId?: string;
+    date?: string;
+    startTime?: string;
+    endTime?: string;
+  }>();
   const [search, setSearch] = useState("");
   const { data: recent = [] } = useQuery({
     queryKey: ["recentLocations"],
@@ -120,12 +126,12 @@ export default function NewEventLocation() {
   const queryClient = useQueryClient();
   const pickLocation = useMutation({
     mutationFn: addRecentLocation,
-    onSuccess: () => {
+    onSuccess: (_data, selectedLocation) => {
       queryClient.invalidateQueries({ queryKey: ["recentLocations"] });
-      // TODO: send location back to new-event once Ryan's page is merged
-      // When it's merged, replace router.back() with:
-      // router.dismissTo({ pathname: '/tabs/home/new-event', params: { location } });
-      router.back();
+      router.dismissTo({
+        pathname: "/tabs/home/new-event",
+        params: { teamId, date, startTime, endTime, location: selectedLocation },
+      });
     },
   });
   // TEMP test: to preview rows without saved data, uncomment the next line

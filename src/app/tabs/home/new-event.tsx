@@ -18,6 +18,7 @@ import {
   fromDateParam,
   startOfToday,
 } from "@/components/events/eventFormat";
+import { useHomeDashboard } from "@/hooks/useHomeDashboard";
 import { createEvent } from "@/services/eventService";
 import {
   SCREEN_READER_FOCUS_DELAY_MS,
@@ -32,16 +33,36 @@ function focusLater(target: FocusTarget | null) {
   setTimeout(() => focusAccessibility(target), SCREEN_READER_FOCUS_DELAY_MS);
 }
 
+function combineDateAndTime(date: Date, time: string): Date {
+  const [clockPart, meridiem] = time.trim().split(/\s+/);
+  const [rawHours, rawMinutes] = (clockPart ?? "").split(":").map(Number);
+  const hours =
+    (rawHours % 12) + (meridiem?.toUpperCase() === "PM" ? 12 : 0);
+  return new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    hours,
+    rawMinutes || 0,
+  );
+}
+
 export default function NewEventScreen() {
-  const { teamId, date } = useLocalSearchParams<{
+  const { teamId, date, startTime, endTime, location } = useLocalSearchParams<{
     teamId: string;
     date?: string;
+    startTime?: string;
+    endTime?: string;
+    location?: string;
   }>();
+  const { refresh } = useHomeDashboard();
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const titleRef = useRef<TextInputInstance>(null);
   const dateRowRef = useRef<PressableInstance>(null);
+  const timeRowRef = useRef<PressableInstance>(null);
+  const locationRowRef = useRef<PressableInstance>(null);
 
   const titleError =
     submitted && !title.trim() ? "Enter an event name" : undefined;
@@ -53,17 +74,37 @@ export default function NewEventScreen() {
       : isPastDate
         ? "Select a date that hasn't passed"
         : undefined;
+  const timeError =
+    submitted && (!startTime || !endTime)
+      ? "Select start and end time"
+      : undefined;
+  const locationError =
+    submitted && !location?.trim() ? "Select a location" : undefined;
 
   const create = useMutation({
-    mutationFn: (eventDate: Date) =>
+    mutationFn: ({
+      eventDate,
+      start,
+      end,
+      eventLocation,
+    }: {
+      eventDate: Date;
+      start: Date;
+      end: Date;
+      eventLocation: string;
+    }) =>
       createEvent({
         title: title.trim(),
         notes: notes.trim(),
         date: eventDate,
+        startTime: start,
+        endTime: end,
+        location: eventLocation,
         teamId: Number(teamId),
       }),
     // Go to Home first so Back from the event page lands on Home, not this form
     onSuccess: (eventId) => {
+      refresh();
       router.dismissTo("/tabs/home");
       router.push({ pathname: "/tabs/home/event/[eventId]", params: { eventId } });
     },
@@ -79,7 +120,16 @@ export default function NewEventScreen() {
     setSubmitted(true);
     if (!title.trim()) return focusLater(titleRef.current);
     if (!date || isPastDate) return focusLater(dateRowRef.current);
-    create.mutate(fromDateParam(date));
+    if (!startTime || !endTime) return focusLater(timeRowRef.current);
+    if (!location?.trim()) return focusLater(locationRowRef.current);
+
+    const eventDate = fromDateParam(date);
+    create.mutate({
+      eventDate,
+      start: combineDateAndTime(eventDate, startTime),
+      end: combineDateAndTime(eventDate, endTime),
+      eventLocation: location.trim(),
+    });
   }
 
   // Put screen reader focus on the Date row so the new value is read when coming back from Date Picker
@@ -123,22 +173,37 @@ export default function NewEventScreen() {
           onPress={() =>
             router.push({
               pathname: "/tabs/home/new-event-date",
-              params: { teamId, date },
+              params: { teamId, date, startTime, endTime, location },
             })
           }
         />
-        {/* Time and location are placeholders for now */}
         <PickerRow
+          ref={timeRowRef}
           label="Time"
           placeholder="Select start and end time"
+          value={startTime && endTime ? `${startTime} – ${endTime}` : undefined}
           hint="Opens the time picker"
-          disabled
+          error={timeError}
+          onPress={() =>
+            router.push({
+              pathname: "/tabs/home/time-picker",
+              params: { teamId, date, startTime, endTime, location },
+            })
+          }
         />
         <PickerRow
+          ref={locationRowRef}
           label="Location"
           placeholder="Select location"
+          value={location || undefined}
           hint="Opens location search"
-          disabled
+          error={locationError}
+          onPress={() =>
+            router.push({
+              pathname: "/tabs/home/new-event-location",
+              params: { teamId, date, startTime, endTime, location },
+            })
+          }
         />
         <AuthTextField
           label="Note for players (optional)"
