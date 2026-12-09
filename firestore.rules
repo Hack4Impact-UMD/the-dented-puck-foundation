@@ -158,6 +158,16 @@ service cloud.firestore {
         && request.resource.data.status == "active"
         && get(/databases/$(database)/documents/Invitations/$(request.resource.data.invitationId)).data.status == "pending"
         && get(/databases/$(database)/documents/Invitations/$(request.resource.data.invitationId)).data.teamId == request.resource.data.teamId;
+
+      // Signed-in users can request to join a team (held "inactive" until staff approves).
+      allow create:
+        if signedIn()
+        && userToTeamId == membershipId(request.resource.data.teamId)
+        && request.resource.data.keys().hasOnly(["userId", "teamId", "status"])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.teamId is string
+        && request.resource.data.teamId != ""
+        && request.resource.data.status == "inactive";
     }
 
     // TEAMS

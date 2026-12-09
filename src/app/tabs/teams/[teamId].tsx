@@ -8,7 +8,7 @@ import AppButton from '@/components/team/AppButton';
 import TeamHeader from '@/components/team/TeamHeader';
 import TeamInfoCard from '@/components/team/TeamInfoCard';
 import { getViewer, setTeamFollowed, type Viewer } from '@/services/followService';
-import { getTeam, getSeasonLabel } from '@/services/teamService';
+import { getJoinRequest, getTeam, getSeasonLabel, requestToJoinTeam } from '@/services/teamService';
 import { TeamWithId } from '@/types';
 
 // Team Info/Detail Page
@@ -78,7 +78,41 @@ export default function TeamInfo() {
     }
     followMutation.mutate({ follow: !followed });
   };
-  const join_team_button = () => console.log('Join team pressed', teamId);
+
+  const { data: membership } = useQuery({
+    queryKey: ['joinRequest', viewer?.uid, teamId],
+    queryFn: () => getJoinRequest(teamId),
+    enabled: Boolean(viewer?.uid && teamId),
+  });
+
+  const joinMutation = useMutation({
+    mutationFn: () => {
+      if (!viewer?.uid) throw new Error('Sign in to join a team.');
+      return requestToJoinTeam(team?.id ?? teamId);
+    },
+    onSuccess: (request) => {
+      queryClient.setQueryData(['joinRequest', viewer?.uid, teamId], request);
+      router.push('/tabs/teams/request-sent');
+    },
+  });
+
+  const join_team_button = () => {
+    if (!viewer?.uid) {
+      router.push('/auth/login');
+      return;
+    }
+    if (membership || joinMutation.isPending) return;
+    joinMutation.mutate();
+  };
+
+  const joinTitle =
+    membership?.status === 'active'
+      ? 'Joined'
+      : membership
+        ? 'Request sent'
+        : joinMutation.isPending
+          ? 'Sending…'
+          : 'Join team';
 
   return (
     <SafeAreaView className="flex-1 bg-black">
@@ -129,28 +163,40 @@ export default function TeamInfo() {
             />
           </TeamInfoCard>
 
-          <View className={`mt-auto ${pairRow} gap-4 px-4 py-8`}>
-            <AppButton
-              title={followed ? 'Followed' : 'Follow'}
-              onPress={follow_button}
-              disabled={followMutation.isPending}
-              variant={followed ? 'outline' : 'secondary'}
-              className={pairItem}
-              accessibilityLabel={`${followed ? 'Following' : 'Follow'} ${team.name}`}
-              accessibilityHint={
-                followed
-                  ? `Stop getting updates from ${team.name}`
-                  : `Get updates from ${team.name}`
-              }
-            />
-            <AppButton
-              title="Join team"
-              onPress={join_team_button}
-              variant="secondary"
-              className={pairItem}
-              accessibilityLabel="Join team"
-              accessibilityHint={`Sends a request to the coach to join ${team.name}`}
-            />
+          <View className="mt-auto px-4 py-8">
+            {joinMutation.isError ? (
+              <Text accessibilityRole="alert" className="mb-3 text-center text-red-400">
+                {joinMutation.error.message || 'Unable to send join request. Please try again.'}
+              </Text>
+            ) : null}
+            <View className={`${pairRow} gap-4`}>
+              <AppButton
+                title={followed ? 'Followed' : 'Follow'}
+                onPress={follow_button}
+                disabled={followMutation.isPending}
+                variant={followed ? 'outline' : 'secondary'}
+                className={pairItem}
+                accessibilityLabel={`${followed ? 'Following' : 'Follow'} ${team.name}`}
+                accessibilityHint={
+                  followed
+                    ? `Stop getting updates from ${team.name}`
+                    : `Get updates from ${team.name}`
+                }
+              />
+              <AppButton
+                title={joinTitle}
+                onPress={join_team_button}
+                disabled={Boolean(membership) || joinMutation.isPending}
+                variant={membership ? 'outline' : 'secondary'}
+                className={pairItem}
+                accessibilityLabel={joinTitle}
+                accessibilityHint={
+                  membership
+                    ? undefined
+                    : `Sends a request to the coach to join ${team.name}`
+                }
+              />
+            </View>
           </View>
         </ScrollView>
       )}
