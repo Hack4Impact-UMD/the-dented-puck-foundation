@@ -150,17 +150,21 @@ export async function updateEventNote(eventId: string, notes: string) {
 }
 
 // Creates a team event from the New Event page and returns its document ID.
-// Time and Location don't have pages yet, so for now the event starts and ends at
-// midnight on the picked day and has no location. Home hides events without a location.
 export async function createEvent({
   title,
   notes,
   date,
+  startTime,
+  endTime,
+  location = '',
   teamId,
 }: {
   title: string;
   notes: string;
   date: Date;
+  startTime?: Date;
+  endTime?: Date;
+  location?: string;
   teamId: number;
 }): Promise<string> {
   const team = await getTeamByTeamId(teamId);
@@ -171,9 +175,9 @@ export async function createEvent({
     teamIds: [teamId],
     regionId: team.regionId ?? team.reigonId,
     isTeamSpecific: true,
-    startTime: date,
-    endTime: date,
-    location: '',
+    startTime: startTime ?? date,
+    endTime: endTime ?? date,
+    location,
     createdAt: serverTimestamp(),
   });
   return created.id;

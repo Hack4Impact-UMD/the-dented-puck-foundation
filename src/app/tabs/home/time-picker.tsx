@@ -29,7 +29,14 @@ const toMinutes = (t: string, m: Meridiem) => {
 
 export default function TimePickerScreen() {
   // passed in by the event creation page and sent back
-  const { eventId, startTime, endTime } = useLocalSearchParams<{ eventId?: string; startTime?: string; endTime?: string }>();
+  const { eventId, teamId, date, startTime, endTime, location } = useLocalSearchParams<{
+    eventId?: string;
+    teamId?: string;
+    date?: string;
+    startTime?: string;
+    endTime?: string;
+    location?: string;
+  }>();
   const [initStart, initStartM] = splitTime(startTime);
   const [initEnd, initEndM] = splitTime(endTime);
   const [start, setStart] = useState(initStart);
@@ -69,9 +76,8 @@ export default function TimePickerScreen() {
 
     // dismissTo returns to the existing event creation screen instead of pushing a new copy
     router.dismissTo({
-      // TODO: complete actual routing
-      pathname: '/tabs/home/new-event', 
-      params: { eventId, startTime: `${start} ${startM}`, endTime: `${end} ${endM}` },
+      pathname: '/tabs/home/new-event',
+      params: { eventId, teamId, date, startTime: `${start} ${startM}`, endTime: `${end} ${endM}`, location },
     });
   };
 

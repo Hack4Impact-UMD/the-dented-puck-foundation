@@ -51,7 +51,9 @@ export interface HomeAnnouncement {
 export interface HomeViewer {
   uid: string;
   name: string;
+  role?: string | null;
   teamIds: string[];
+  primaryNumericTeamId?: number;
   followedTeamIds: string[];
   region: string | number;
   discoveryLocation?: HomeLocation;
@@ -113,6 +115,7 @@ export interface HomeDataSource {
  */
 export interface HomeDestinations {
   eventList?: (section: HomeSection) => Href | undefined;
+  newEvent?: (teamId: string) => Href;
   nearbyTeamList?: Href;
   announcementList?: Href;
   team?: (teamId: string) => Href;
