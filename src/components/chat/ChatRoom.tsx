@@ -13,7 +13,7 @@ import { useMessages } from '@/hooks/useMessages';
 import useReducedMotion from '@/hooks/useReducedMotion';
 import { getMessageError } from '@/services/messageService';
 import type { MessageWithId, Role } from '@/types';
-import { conversationDocId, formatMessageTime } from '@/utils/chatFormat';
+import { formatMessageTime } from '@/utils/chatFormat';
 import { MessageList, type MessageListHandle } from './MessageList';
 import type { MessageAction } from './messageParts';
 
@@ -31,7 +31,7 @@ export type ChatRoomMessageProps = {
 };
 
 type Props = {
-  /** The route's conversation ID ("401" or "conversation_401"). */
+  /** The conversation's Firestore doc ID, exactly as the route gives it. */
   conversationId: string;
   /** `dm` (7220) or `channel` (7300): message spacing. */
   variant: 'dm' | 'channel';
@@ -49,7 +49,7 @@ type Props = {
  * how each message looks.
  */
 export function ChatRoom({ conversationId, variant, header, placeholder, fallbackSenderName, renderMessage }: Props) {
-  const docId = conversationDocId(conversationId);
+  const docId = conversationId;
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
   const listRef = useRef<MessageListHandle>(null);

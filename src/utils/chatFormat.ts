@@ -88,9 +88,3 @@ export function roleLabel(role: Role | undefined): string | undefined {
       return undefined;
   }
 }
-
-// messageService takes the Firestore doc ID ("conversation_401")
-// the chat list and routes using the bare ID ("401").
-export function conversationDocId(id: string): string {
-  return id.startsWith('conversation_') ? id : `conversation_${id}`;
-}

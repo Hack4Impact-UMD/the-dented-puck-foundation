@@ -1,6 +1,5 @@
 import {
   buildMessageListItems,
-  conversationDocId,
   formatDayLabel,
   formatMessageTime,
   isOwnMessage,
@@ -79,12 +78,5 @@ describe('roleLabel', () => {
     expect(roleLabel('super-admin')).toBe('Coach');
     expect(roleLabel('player')).toBe('Player');
     expect(roleLabel(undefined)).toBeUndefined();
-  });
-});
-
-describe('conversationDocId', () => {
-  it('adds the conversation_ prefix once', () => {
-    expect(conversationDocId('401')).toBe('conversation_401');
-    expect(conversationDocId('conversation_401')).toBe('conversation_401');
   });
 });
