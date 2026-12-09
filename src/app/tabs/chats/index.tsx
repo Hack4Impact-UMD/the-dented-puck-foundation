@@ -149,14 +149,12 @@ function SectionTab({
           : label
       }
       onPress={onPress}
-      className={`min-h-[52px] flex-1 flex-row items-center justify-center gap-2 border-b-4 ${
-        active ? "border-brand" : "border-transparent"
-      }`}
+      className={`min-h-[52px] flex-1 flex-row items-center justify-center gap-2 border-b-4 ${active ? "border-brand" : "border-transparent"
+        }`}
     >
       <Text
-        className={`text-[18px] leading-[26px] ${
-          active ? "font-sans-bold text-white" : "font-sans text-ink-muted-dark"
-        }`}
+        className={`text-[18px] leading-[26px] ${active ? "font-sans-bold text-white" : "font-sans text-ink-muted-dark"
+          }`}
       >
         {label}
       </Text>
@@ -281,21 +279,21 @@ export default function ChatsScreen() {
     isLoading: isConvLoading,
     isError: isConvError,
     error: conversationsError, } = useQuery<MessageRowConversation[]>({
-    queryKey: ["chatConversations", profile?.userId, team?.teamId],
-    enabled: profile !== null && team !== undefined,
-    queryFn: async () => {
-      if (!profile || !team) {
-        throw new Error("User profile and selected team are required.");
-      }
+      queryKey: ["chatConversations", profile?.userId, team?.teamId],
+      enabled: profile !== null && team !== undefined,
+      queryFn: async () => {
+        if (!profile || !team) {
+          throw new Error("User profile and selected team are required.");
+        }
 
-      const conversationList = await fetchConversationsForUserAndTeam(
-        profile.userId,
-        team.teamId,
-        "dm",
-      );
-      return convertConvListToMessageRowConvList(conversationList);
-    },
-  });
+        const conversationList = await fetchConversationsForUserAndTeam(
+          profile.userId,
+          team.teamId,
+          "dm",
+        );
+        return convertConvListToMessageRowConvList(conversationList);
+      },
+    });
 
   const queryClient = useQueryClient();
   useFocusEffect(
@@ -311,22 +309,22 @@ export default function ChatsScreen() {
     isFetching: isChannelsFetching,
     isError: isChannelsError,
     error: channelsError, } = useQuery<Channel[]>({
-    queryKey: ["chatChannels", profile?.userId, team?.teamId],
-    enabled: profile !== null && team !== undefined,
-    queryFn: async () => {
-      if (!profile || !team) {
-        throw new Error("User profile and selected team are required.");
-      }
+      queryKey: ["chatChannels", profile?.userId, team?.teamId],
+      enabled: profile !== null && team !== undefined,
+      queryFn: async () => {
+        if (!profile || !team) {
+          throw new Error("User profile and selected team are required.");
+        }
 
-      const userChannels = await fetchOrCreateTeamChannelsForUser(
-        profile.userId,
-        team.teamId,
-      );
-      return (await convertUserChannelsToChannels(userChannels)).sort(
-        byMostRecent,
-      );
-    },
-  });
+        const userChannels = await fetchOrCreateTeamChannelsForUser(
+          profile.userId,
+          team.teamId,
+        );
+        return (await convertUserChannelsToChannels(userChannels)).sort(
+          byMostRecent,
+        );
+      },
+    });
 
   useEffect(() => {
     if (isTeamsError && teamsError) {
@@ -347,37 +345,10 @@ export default function ChatsScreen() {
   }, [isChannelsError, channelsError]);
 
   useEffect(() => {
-    const loadUserProfile = async () => {
-      // check if there is a user currently logged in
-      const uid = auth.currentUser?.uid;
-      if (!uid) {
-        router.replace("/auth/login");
-        setIsProfileLoading(false);
-        return;
-      }
-      try {
-        const userProfile = await getProfile(uid);
-        if (!userProfile.role) {
-          throw new Error("Your Firestore profile is missing a role.");
-        }
-        // Same "First Last" format as the participant names on message rows.
-        const name = [userProfile.firstName?.trim(), userProfile.lastName?.trim()]
-          .filter(Boolean)
-          .join(" ");
-        setProfile({ userId: uid, role: userProfile.role, name });
-      } catch (error) {
-        console.error("Failed to load user profile:", error);
-        Alert.alert(
-          "Unable to load profile",
-          error instanceof Error ? error.message : "Please try again.",
-        );
-      } finally {
-        setIsProfileLoading(false);
-      }
-    };
-
-    void loadUserProfile();
-  }, []);
+    if (isProfileError && profileError) {
+      console.error("Chat profile query failed:", profileError);
+    }
+  }, [isProfileError, profileError]);
 
   const isPageLoading =
     isProfileLoading ||
